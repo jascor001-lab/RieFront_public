@@ -1,5 +1,4 @@
 // components/shared/QuickActions.tsx
-import { ButtonHTMLAttributes } from 'react';
 
 type Action = {
   label: string;

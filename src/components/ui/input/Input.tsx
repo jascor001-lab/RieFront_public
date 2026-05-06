@@ -1,5 +1,9 @@
 // components/ui/input/Input.tsx
-export const Input = ({ label, ...props }: any) => {
+import type { InputHTMLAttributes } from 'react';
+
+type InputProps = InputHTMLAttributes<HTMLInputElement> & { label?: string };
+
+export const Input = ({ label, ...props }: InputProps) => {
   return (
     <div className="flex flex-col gap-1">
       {label && <label className="text-xs text-gray-500">{label}</label>}

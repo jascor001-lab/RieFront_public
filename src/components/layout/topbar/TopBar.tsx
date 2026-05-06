@@ -2,6 +2,7 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
+import { useAuthStore } from '@/store/useAuthStore';
 
 const titleMap: Record<string, string> = {
   '/dashboard': 'Dashboard',
@@ -11,43 +12,58 @@ const titleMap: Record<string, string> = {
   '/dashboard/reportes': 'Reportes',
 };
 
+const stroke = {
+  strokeWidth: 2.25,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+};
+
 export const TopBar = () => {
-  const pathname = usePathname();
-  
-  // Find the matching title
-  const title = Object.entries(titleMap).reduce((acc, [path, t]) => {
-    if (pathname.startsWith(path)) return t;
-    return acc;
-  }, 'Dashboard');
+  const pathnameRaw = usePathname();
+  const pathname = typeof pathnameRaw === 'string' ? pathnameRaw : '';
+  const user = useAuthStore((state) => state.user);
+
+  const initials = user ? `${user.name.charAt(0)}${user.lastname.charAt(0)}`.toUpperCase() : 'U';
+  const fullName = user ? `${user.name} ${user.lastname}` : 'Usuario';
+
+  const title =
+    Object.entries(titleMap)
+      .sort((a, b) => b[0].length - a[0].length)
+      .find(([path]) => pathname.startsWith(path))?.[1] ?? 'Dashboard';
 
   return (
-    <div className="h-16 bg-white border-b border-gray-100 flex items-center justify-between px-6 shrink-0">
-      <div className="flex items-center gap-3">
-        <h2 className="font-semibold text-gray-800 text-lg">{title}</h2>
+    <div className="flex h-[4.25rem] shrink-0 items-center justify-between border-b border-gray-100/90 bg-white/95 px-6 shadow-sm backdrop-blur-sm md:px-8">
+      <div className="flex min-w-0 items-center gap-3">
+        <h2 className="truncate text-xl font-extrabold tracking-tight text-gray-900 md:text-2xl">{title}</h2>
       </div>
 
-      <div className="flex items-center gap-4">
-        {/* Search */}
-        <div className="hidden md:flex items-center gap-2 bg-gray-50 rounded-xl px-3 py-2 text-sm text-gray-400 w-56">
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+      <div className="flex items-center gap-3 md:gap-5">
+        <div className="hidden items-center gap-2.5 rounded-2xl border border-gray-200/80 bg-gray-50/90 px-4 py-2.5 text-base text-gray-500 shadow-inner md:flex md:min-w-[14rem] lg:min-w-[18rem]">
+          <svg className="h-5 w-5 shrink-0 text-green-700/70" fill="none" stroke="currentColor" viewBox="0 0 24 24" {...stroke}>
+            <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
           </svg>
-          <span>Buscar...</span>
+          <span className="font-medium">Buscar...</span>
         </div>
 
-        {/* Notifications */}
-        <button className="relative p-2 text-gray-400 hover:text-gray-600 transition-colors">
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+        <button
+          type="button"
+          className="relative rounded-xl p-2.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-green-800"
+          aria-label="Notificaciones"
+        >
+          <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" {...stroke}>
+            <path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
           </svg>
-          <span className="absolute -top-0.5 -right-0.5 w-4 h-4 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center">3</span>
+          <span className="absolute -right-0.5 -top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[11px] font-bold text-white shadow-md ring-2 ring-white">
+            3
+          </span>
         </button>
 
-        {/* User info */}
-        <div className="flex items-center gap-3 pl-3 border-l border-gray-100">
-          <span className="text-sm text-gray-600 font-medium">María Fernanda</span>
-          <div className="w-8 h-8 bg-gradient-to-br from-green-400 to-green-600 rounded-full flex items-center justify-center text-white text-xs font-bold shadow-md">
-            MF
+        <div className="flex items-center gap-3 border-l border-gray-200 pl-3 md:pl-5">
+          <span className="hidden max-w-[10rem] truncate text-base font-semibold text-gray-700 sm:inline md:max-w-[14rem]">
+            {fullName}
+          </span>
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-green-400 to-green-700 text-sm font-extrabold text-white shadow-lg ring-2 ring-green-900/10">
+            {initials}
           </div>
         </div>
       </div>

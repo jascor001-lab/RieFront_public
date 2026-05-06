@@ -38,7 +38,7 @@ export default function Page() {
           value="10/05/2026"
         />
         <PatientInfoCard
-          label="Terapeuta principal"
+          label="Doctor/Especialista principal"
           value="Andrea Molinelli"
         />
         <PatientInfoCard

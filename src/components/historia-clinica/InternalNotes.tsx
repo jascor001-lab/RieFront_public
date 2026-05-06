@@ -1,8 +1,6 @@
 // components/historia-clinica/InternalNotes.tsx
 'use client';
 
-import { TextareaHTMLAttributes } from 'react';
-
 type Props = {
   value?: string;
   onChange?: (value: string) => void;

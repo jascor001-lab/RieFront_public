@@ -1,7 +1,7 @@
 // app/dashboard/pacientes/page.tsx
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 
 type Paciente = {
@@ -44,11 +44,22 @@ export default function PacientesPage() {
   const [filtroEstado, setFiltroEstado] = useState<string>('Todos');
   const [selectedPaciente, setSelectedPaciente] = useState<Paciente | null>(null);
 
-  const pacientesFiltrados = pacientesData.filter(p => {
-    const matchBuscar = `${p.nombres} ${p.apellidos} ${p.dni}`.toLowerCase().includes(buscar.toLowerCase());
-    const matchEstado = filtroEstado === 'Todos' || p.estado === filtroEstado;
-    return matchBuscar && matchEstado;
-  });
+  const pacientesFiltrados = useMemo(() => {
+    const filtrados = pacientesData.filter(p => {
+      const matchBuscar = `${p.nombres} ${p.apellidos} ${p.dni}`.toLowerCase().includes(buscar.toLowerCase());
+      const matchEstado = filtroEstado === 'Todos' || p.estado === filtroEstado;
+      return matchBuscar && matchEstado;
+    });
+
+    // Mostrar solo los ultimos 6 pacientes registrados (ids mas altos).
+    return [...filtrados].sort((a, b) => b.id - a.id).slice(0, 6);
+  }, [buscar, filtroEstado]);
+
+  useEffect(() => {
+    if (selectedPaciente && !pacientesFiltrados.some((p) => p.id === selectedPaciente.id)) {
+      setSelectedPaciente(null);
+    }
+  }, [pacientesFiltrados, selectedPaciente]);
 
   return (
     <div className="space-y-6">
@@ -129,7 +140,7 @@ export default function PacientesPage() {
                   <th className="p-4 text-left font-medium">Paciente</th>
                   <th className="p-4 text-left font-medium">Edad</th>
                   <th className="p-4 text-left font-medium">Diagnóstico</th>
-                  <th className="p-4 text-left font-medium">Terapeuta</th>
+                  <th className="p-4 text-left font-medium">Doctor/Especialista</th>
                   <th className="p-4 text-left font-medium">Estado</th>
                   <th className="p-4 text-left font-medium">Sesiones</th>
                 </tr>
@@ -193,7 +204,7 @@ export default function PacientesPage() {
                     { label: 'Teléfono', value: selectedPaciente.telefono },
                     { label: 'Distrito', value: selectedPaciente.distrito },
                     { label: 'Diagnóstico', value: selectedPaciente.diagnostico },
-                    { label: 'Terapeuta', value: selectedPaciente.terapeuta },
+                    { label: 'Doctor/Especialista', value: selectedPaciente.terapeuta },
                     { label: 'Total sesiones', value: selectedPaciente.sesiones.toString() },
                   ].map((item, i) => (
                     <div key={i} className="flex justify-between items-center py-1.5 border-b border-gray-50 last:border-0">
@@ -204,12 +215,12 @@ export default function PacientesPage() {
                 </div>
 
                 <div className="flex gap-2 mt-5">
-                  <button className="flex-1 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors">
+                  <Link href={`/dashboard/pacientes/${selectedPaciente.id}/historia-clinica`} className="flex-1 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors text-center">
                     Ver historial
-                  </button>
-                  <button className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors">
+                  </Link>
+                  <Link href={`/dashboard/historias-clinicas/editar/${selectedPaciente.id}`} className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors text-center">
                     Editar
-                  </button>
+                  </Link>
                 </div>
               </div>
 

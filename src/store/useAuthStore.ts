@@ -1,0 +1,124 @@
+'use client';
+
+import { isAxiosError } from 'axios';
+import { create } from 'zustand';
+import { authService, LoginRequest, User } from '@/api/authService';
+
+// Usuarios locales para validación sin backend
+interface LocalUser {
+  email: string;
+  password: string;
+  user: User;
+}
+
+const LOCAL_USERS: LocalUser[] = [
+  {
+    email: 'admin@molirie.com',
+    password: 'Admin2026*',
+    user: { name: 'Administrador', lastname: 'Molirie', age: 40, area: 'Administracion' },
+  },
+  {
+    email: 'jl.reategui.schrader@gmail.com',
+    password: 'Mdlvm 2025*',
+    user: { name: 'Jose Luis', lastname: 'Reategui', age: 38, area: 'Neurologia' },
+  },
+  {
+    email: 'doctor@molirie.com',
+    password: 'Doctor2025*',
+    user: { name: 'Maria', lastname: 'Garcia', age: 35, area: 'Pediatria' },
+  },
+  {
+    email: 'recepcion@molirie.com',
+    password: 'Recepcion2025*',
+    user: { name: 'Ana', lastname: 'Lopez', age: 28, area: 'Admision' },
+  },
+];
+
+interface AuthState {
+  user: User | null;
+  isAuthenticated: boolean;
+  isLoading: boolean;
+  error: string | null;
+  login: (credentials: LoginRequest) => Promise<boolean>;
+  logout: () => void;
+  clearError: () => void;
+}
+
+export const useAuthStore = create<AuthState>((set) => ({
+  user: null,
+  isAuthenticated: false,
+  isLoading: false,
+  error: null,
+
+  login: async (credentials: LoginRequest) => {
+    set({ isLoading: true, error: null });
+    try {
+      // Intentar login con el backend
+      const response = await authService.login(credentials);
+
+      if (response.token) {
+        localStorage.setItem('token', response.token);
+      }
+
+      set({
+        user: response.user,
+        isAuthenticated: true,
+        isLoading: false,
+        error: null,
+      });
+      return true;
+    } catch (error: unknown) {
+      const credEmail = credentials.email.trim().toLowerCase();
+      const credPass = credentials.password;
+      const foundLocal = LOCAL_USERS.find(
+        (u) => u.email.trim().toLowerCase() === credEmail && u.password === credPass
+      );
+      if (foundLocal) {
+        set({
+          user: foundLocal.user,
+          isAuthenticated: true,
+          isLoading: false,
+          error: null,
+        });
+        return true;
+      }
+
+      if (isAxiosError(error)) {
+        const status = error.response?.status;
+        const message =
+          status === 404
+            ? 'Credenciales incorrectas. Verifica tu email y contraseña.'
+            : status === 500
+              ? 'Error interno del servidor. Intenta más tarde.'
+              : 'Credenciales incorrectas. Verifica tu email y contraseña.';
+
+        set({
+          user: null,
+          isAuthenticated: false,
+          isLoading: false,
+          error: message,
+        });
+        return false;
+      }
+
+      set({
+        user: null,
+        isAuthenticated: false,
+        isLoading: false,
+        error: 'Credenciales incorrectas. Verifica tu email y contraseña.',
+      });
+      return false;
+    }
+  },
+
+  logout: () => {
+    localStorage.removeItem('token');
+    set({
+      user: null,
+      isAuthenticated: false,
+      error: null,
+    });
+  },
+
+  clearError: () => set({ error: null }),
+}));

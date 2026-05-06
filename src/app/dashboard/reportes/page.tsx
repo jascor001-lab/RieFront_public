@@ -80,7 +80,7 @@ const reportesData: Reporte[] = [
       { label: 'Puntualidad', value: '93%' },
       { label: 'Citas reprogramadas', value: '8%' },
       { label: 'Satisfacción padres', value: '4.8/5' },
-      { label: 'Terapeutas activos', value: '4' },
+      { label: 'Doctores/Especialistas activos', value: '4' },
     ],
   },
   {

@@ -181,7 +181,7 @@ export default function CitasPage() {
                     <p className="text-sm font-medium text-gray-700">{selectedCita.terapia}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-gray-400 mb-1">Terapeuta</p>
+                    <p className="text-xs text-gray-400 mb-1">Doctor/Especialista</p>
                     <p className="text-sm font-medium text-gray-700">{selectedCita.terapeuta}</p>
                   </div>
                   <div>

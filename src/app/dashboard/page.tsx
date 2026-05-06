@@ -1,14 +1,19 @@
 // app/dashboard/page.tsx
+'use client';
 
 import { KpiCard, AppointmentsTable, AlertsPanel } from '@/components';
+import { useAuthStore } from '@/store/useAuthStore';
 
 export default function DashboardPage() {
+  const user = useAuthStore((state) => state.user);
+  const firstName = user ? user.name : 'Usuario';
+
   return (
     <div className="space-y-6">
 
       {/* Welcome Header */}
       <div className="bg-gradient-to-r from-green-700 to-green-600 rounded-2xl p-6 text-white shadow-lg">
-        <h1 className="text-2xl font-bold">Buenos días, María Fernanda 👋</h1>
+        <h1 className="text-2xl font-bold">Buenos días, {firstName} 👋</h1>
         <p className="text-green-100 mt-1 text-sm">
           Tienes 5 citas programadas para hoy y 3 seguimientos pendientes.
         </p>
