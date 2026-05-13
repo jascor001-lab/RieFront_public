@@ -24,3 +24,17 @@ export function getBackendEvolucionBase(): string {
   const segment = (raw || 'evolucion-clinica').replace(/^\/+|\/+$/g, '');
   return `${getBackendOrigin()}/${segment}`;
 }
+
+/**
+ * Prefijo de la API de triaje (sin slashes).
+ * Si en backend el path es distinto, define:
+ * NEXT_PUBLIC_BACKEND_TRIAJE_PATH=tu-path
+ */
+export function getBackendTriajeBase(): string {
+  const raw =
+    typeof process !== 'undefined'
+      ? process.env.NEXT_PUBLIC_BACKEND_TRIAJE_PATH?.trim()
+      : undefined;
+  const segment = (raw || 'triaje').replace(/^\/+|\/+$/g, '');
+  return `${getBackendOrigin()}/${segment}`;
+}

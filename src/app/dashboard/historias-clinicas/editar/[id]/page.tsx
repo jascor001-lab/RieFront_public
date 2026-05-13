@@ -179,19 +179,19 @@ export default function EditarHistoriaPage() {
           onClick={() => setActiveTab('admision')}
           className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${activeTab === 'admision' ? 'border-green-600 text-green-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
         >
-          I. Admisión
+          Admisión
         </button>
         <button
           onClick={() => setActiveTab('triaje')}
           className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${activeTab === 'triaje' ? 'border-green-600 text-green-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
         >
-          II. Seguimiento-Triaje
+          Seguimiento-Triaje
         </button>
         <button
           onClick={() => setActiveTab('clinicos')}
           className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${activeTab === 'clinicos' ? 'border-green-600 text-green-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
         >
-          III. Datos Clínicos
+          Datos Clínicos
         </button>
       </div>
 
@@ -202,7 +202,7 @@ export default function EditarHistoriaPage() {
           {activeTab === 'admision' && (
             <section className="space-y-6 animate-in fade-in duration-300">
               <div className="flex justify-between items-center border-b pb-2">
-                <h3 className="text-lg font-bold text-gray-800">I. Datos del Paciente-Admisión</h3>
+                <h3 className="text-lg font-bold text-gray-800">Datos del Paciente-Admisión</h3>
                 <span className="text-xs font-mono font-bold bg-green-100 text-green-700 px-3 py-1 rounded-full">{formData.codigo}</span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -266,7 +266,7 @@ export default function EditarHistoriaPage() {
           {/* TAB 2: TRIAJE */}
           {activeTab === 'triaje' && (
             <section className="space-y-6 animate-in fade-in duration-300">
-              <h3 className="text-lg font-bold text-gray-800 border-b pb-2">II. Acta de Seguimiento-Triaje</h3>
+              <h3 className="text-lg font-bold text-gray-800 border-b pb-2">Acta de Seguimiento-Triaje</h3>
               
               {/* Vista previa de Admisión */}
               {formData.dni && (
@@ -321,7 +321,7 @@ export default function EditarHistoriaPage() {
           {activeTab === 'clinicos' && (
             <section className="space-y-6 animate-in fade-in duration-300">
               <div className="flex justify-between items-center border-b pb-2">
-                <h3 className="text-lg font-bold text-gray-800">III. Datos Clínicos</h3>
+                <h3 className="text-lg font-bold text-gray-800">Datos Clínicos</h3>
                 <span className="text-xs font-mono font-bold bg-green-100 text-green-700 px-3 py-1 rounded-full">{formData.codigo}</span>
               </div>
 

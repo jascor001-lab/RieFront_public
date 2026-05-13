@@ -16,7 +16,7 @@ const geistMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: "MoliRie - Sistema de Gestión Clínica",
-  description: "Sistema de gestión de citas, pacientes, historias clínicas y reportes para centros de terapia.",
+  description: "Sistema de gestión de citas, pacientes, historias clínicas y reportes para centros clínicos.",
 };
 
 export default function RootLayout({

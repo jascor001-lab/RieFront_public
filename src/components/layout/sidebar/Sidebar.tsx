@@ -54,10 +54,19 @@ function IconChart({ className }: IconProps) {
   );
 }
 
+function IconMedkit({ className }: IconProps) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" {...stroke}>
+      <path d="M9 7V5a3 3 0 013-3h0a3 3 0 013 3v2m-9 0h12a2 2 0 012 2v9a3 3 0 01-3 3H7a3 3 0 01-3-3V9a2 2 0 012-2zm6 3v6m3-3H9" />
+    </svg>
+  );
+}
+
 const navItems = [
   { label: 'Dashboard', href: '/dashboard', Icon: IconHome },
   { label: 'Citas', href: '/dashboard/citas', Icon: IconCalendar },
   { label: 'Pacientes', href: '/dashboard/pacientes', Icon: IconUsers },
+  { label: 'Médicos', href: '/dashboard/medicos', Icon: IconMedkit },
   { label: 'Historias Clínicas', href: '/dashboard/historias-clinicas', Icon: IconClipboard },
   { label: 'Reportes', href: '/dashboard/reportes', Icon: IconChart },
 ];
@@ -65,10 +74,10 @@ const navItems = [
 function NavIconWrap({ active, children }: { active: boolean; children: ReactNode }) {
   return (
     <span
-      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl transition-all duration-200 ${
+      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl transition-all duration-300 ease-out will-change-transform ${
         active
-          ? 'bg-gradient-to-br from-green-300/40 to-emerald-400/25 text-white shadow-lg shadow-black/25 ring-2 ring-green-200/55'
-          : 'bg-white/12 text-green-50 ring-1 ring-white/20 group-hover:bg-white/22 group-hover:text-white group-hover:ring-white/30'
+          ? 'bg-gradient-to-br from-green-300/40 to-emerald-400/25 text-white shadow-lg shadow-black/25 ring-2 ring-green-200/55 animate-nav-pop'
+          : 'bg-white/12 text-green-50 ring-1 ring-white/20 group-hover:bg-white/22 group-hover:text-white group-hover:ring-white/30 group-hover:scale-[1.06]'
       }`}
     >
       {children}
@@ -113,18 +122,25 @@ export const Sidebar = () => {
             <Link
               key={item.href}
               href={item.href}
-              className={`group flex items-center gap-3.5 rounded-2xl px-3.5 py-3.5 text-base font-semibold transition-all duration-200 ${
+              className={`group relative flex items-center gap-3.5 overflow-hidden rounded-2xl px-3.5 py-3.5 text-base font-semibold transition-all duration-300 ease-out will-change-transform ${
                 isActive
-                  ? 'bg-white/16 text-white shadow-lg shadow-black/15 ring-1 ring-white/15'
-                  : 'text-green-50/90 hover:bg-white/12 hover:text-white'
+                  ? 'bg-white/16 text-white shadow-lg shadow-black/15 ring-1 ring-white/15 translate-x-0.5'
+                  : 'text-green-50/90 hover:translate-x-1 hover:bg-white/12 hover:text-white'
               }`}
             >
+              {/* Indicador lateral animado para el item activo */}
+              <span
+                aria-hidden
+                className={`absolute left-0 top-1/2 h-8 w-[3px] -translate-y-1/2 rounded-r-full bg-gradient-to-b from-emerald-300 to-green-400 shadow-[0_0_10px_rgba(134,239,172,0.65)] transition-all duration-300 ${
+                  isActive ? 'opacity-100 scale-y-100' : 'opacity-0 scale-y-50'
+                }`}
+              />
               <NavIconWrap active={isActive}>
                 <Icon className="h-6 w-6" />
               </NavIconWrap>
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
               {isActive && (
-                <span className="h-2 w-2 shrink-0 rounded-full bg-green-300 shadow-[0_0_10px_rgba(134,239,172,0.9)]" />
+                <span className="h-2 w-2 shrink-0 rounded-full bg-green-300 shadow-[0_0_10px_rgba(134,239,172,0.9)] animate-nav-pop" />
               )}
             </Link>
           );

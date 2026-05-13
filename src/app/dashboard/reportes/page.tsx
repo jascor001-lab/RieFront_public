@@ -1,166 +1,442 @@
 // app/dashboard/reportes/page.tsx
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useHistoriasStore } from '@/store/useHistoriasStore';
+import { citasData, parseFechaDDMMYYYY, fechaHoyPeru, type Cita } from '@/data/citasMock';
+
+/* ------------------------------------------------------------------ */
+/* Tipos                                                              */
+/* ------------------------------------------------------------------ */
+
+type TipoReporte = 'Mensual' | 'Trimestral' | 'Indicadores';
+type EstadoReporte = 'Generado' | 'En proceso';
 
 type Reporte = {
-  id: number;
+  id: string;
   titulo: string;
-  tipo: 'Mensual' | 'Trimestral' | 'Individual' | 'Indicadores';
+  tipo: TipoReporte;
   fechaGeneracion: string;
   generadoPor: string;
-  estado: 'Generado' | 'Pendiente' | 'En proceso';
+  estado: EstadoReporte;
   descripcion: string;
+  periodoInicio: Date;
+  periodoFin: Date;
   datos: { label: string; value: string }[];
 };
 
-const reportesData: Reporte[] = [
-  {
-    id: 1,
-    titulo: 'Reporte mensual - Abril 2026',
-    tipo: 'Mensual',
-    fechaGeneracion: '24/04/2026',
-    generadoPor: 'María Fernanda',
-    estado: 'Generado',
-    descripcion: 'Resumen de actividad terapéutica del mes de abril, incluyendo citas realizadas, pacientes atendidos y avances registrados.',
-    datos: [
-      { label: 'Citas realizadas', value: '68' },
-      { label: 'Pacientes atendidos', value: '32' },
-      { label: 'Cancelaciones', value: '5' },
-      { label: 'Historias actualizadas', value: '28' },
-      { label: 'Nuevos pacientes', value: '4' },
-      { label: 'Altas otorgadas', value: '1' },
-    ],
-  },
-  {
-    id: 2,
-    titulo: 'Reporte trimestral - Q1 2026',
-    tipo: 'Trimestral',
-    fechaGeneracion: '01/04/2026',
-    generadoPor: 'María Fernanda',
-    estado: 'Generado',
-    descripcion: 'Análisis trimestral del rendimiento del centro, incluyendo tendencias de asistencia, progreso de pacientes y métricas clave.',
-    datos: [
-      { label: 'Citas totales Q1', value: '198' },
-      { label: 'Tasa de asistencia', value: '91%' },
-      { label: 'Pacientes con mejora', value: '85%' },
-      { label: 'Satisfacción familiar', value: '4.7/5' },
-      { label: 'Nuevos ingresos', value: '12' },
-      { label: 'Altas terapéuticas', value: '3' },
-    ],
-  },
-  {
-    id: 3,
-    titulo: 'Informe individual - Luciana Díaz',
-    tipo: 'Individual',
-    fechaGeneracion: '22/04/2026',
-    generadoPor: 'Andrea Molinelli',
-    estado: 'Generado',
-    descripcion: 'Informe de progreso individual de la paciente Luciana Díaz García. Incluye avances en articulación y comprensión del lenguaje.',
-    datos: [
-      { label: 'Sesiones realizadas', value: '24' },
-      { label: 'Asistencia', value: '95%' },
-      { label: 'Objetivos cumplidos', value: '6/8' },
-      { label: 'Nivel de progreso', value: 'Alto' },
-      { label: 'Próxima evaluación', value: '15/06/2026' },
-      { label: 'Recomendación', value: 'Continuar tratamiento' },
-    ],
-  },
-  {
-    id: 4,
-    titulo: 'Indicadores de rendimiento - Abril',
-    tipo: 'Indicadores',
-    fechaGeneracion: '24/04/2026',
-    generadoPor: 'Sistema',
-    estado: 'Generado',
-    descripcion: 'Dashboard de indicadores clave de rendimiento (KPIs) del centro para el seguimiento de la calidad del servicio.',
-    datos: [
-      { label: 'Ocupación semanal', value: '87%' },
-      { label: 'Tiempo promedio sesión', value: '45 min' },
-      { label: 'Puntualidad', value: '93%' },
-      { label: 'Citas reprogramadas', value: '8%' },
-      { label: 'Satisfacción padres', value: '4.8/5' },
-      { label: 'Doctores/Especialistas activos', value: '4' },
-    ],
-  },
-  {
-    id: 5,
-    titulo: 'Informe individual - Carlos Mendoza',
-    tipo: 'Individual',
-    fechaGeneracion: '20/04/2026',
-    generadoPor: 'María Fernanda',
-    estado: 'Pendiente',
-    descripcion: 'Informe de progreso del paciente Carlos Mendoza Ruiz. Evaluación de avances en atención sostenida y manejo de impulsos.',
-    datos: [
-      { label: 'Sesiones realizadas', value: '12' },
-      { label: 'Asistencia', value: '100%' },
-      { label: 'Objetivos cumplidos', value: '3/6' },
-      { label: 'Nivel de progreso', value: 'Moderado' },
-      { label: 'Próxima evaluación', value: '01/07/2026' },
-      { label: 'Recomendación', value: 'Intensificar sesiones' },
-    ],
-  },
-  {
-    id: 6,
-    titulo: 'Reporte mensual - Mayo 2026',
-    tipo: 'Mensual',
-    fechaGeneracion: '-',
-    generadoPor: 'Sistema',
-    estado: 'En proceso',
-    descripcion: 'Reporte mensual programado para generarse al finalizar el mes de mayo con todos los datos consolidados.',
-    datos: [
-      { label: 'Estado', value: 'Recopilando datos...' },
-      { label: 'Días restantes', value: '6' },
-      { label: 'Datos procesados', value: '75%' },
-    ],
-  },
+/* ------------------------------------------------------------------ */
+/* Helpers de fecha                                                   */
+/* ------------------------------------------------------------------ */
+
+const MESES_ES = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
 ];
 
-const estadoStyles: Record<string, string> = {
-  'Generado': 'bg-green-100 text-green-700',
-  'Pendiente': 'bg-yellow-100 text-yellow-700',
+function clave(year: number, month: number): string {
+  return `${year}-${String(month + 1).padStart(2, '0')}`;
+}
+
+function formatearFechaCorta(d: Date): string {
+  return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+}
+
+function rangoMes(year: number, month: number): { inicio: Date; fin: Date } {
+  const inicio = new Date(year, month, 1);
+  const fin = new Date(year, month + 1, 0); // último día del mes
+  return { inicio, fin };
+}
+
+function rangoTrimestre(year: number, q: number): { inicio: Date; fin: Date } {
+  const mesInicio = (q - 1) * 3;
+  return {
+    inicio: new Date(year, mesInicio, 1),
+    fin: new Date(year, mesInicio + 3, 0),
+  };
+}
+
+function porcentaje(numerador: number, denominador: number): string {
+  if (denominador <= 0) return '0%';
+  return `${Math.round((numerador / denominador) * 100)}%`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Estilos                                                            */
+/* ------------------------------------------------------------------ */
+
+const estadoStyles: Record<EstadoReporte, string> = {
+  Generado: 'bg-green-100 text-green-700',
   'En proceso': 'bg-blue-100 text-blue-700',
 };
 
-const tipoIcons: Record<string, string> = {
-  'Mensual': '📊',
-  'Trimestral': '📈',
-  'Individual': '👤',
-  'Indicadores': '🎯',
+const tipoIcons: Record<TipoReporte | 'Todos', string> = {
+  Todos: '📄',
+  Mensual: '📊',
+  Trimestral: '📈',
+  Indicadores: '🎯',
 };
 
+/* ------------------------------------------------------------------ */
+/* Página                                                             */
+/* ------------------------------------------------------------------ */
+
 export default function ReportesPage() {
-  const [filtroTipo, setFiltroTipo] = useState<string>('Todos');
-  const [selectedReporte, setSelectedReporte] = useState<Reporte | null>(null);
+  const historias = useHistoriasStore((s) => s.historias);
+  const seguimientos = useHistoriasStore((s) => s.seguimientos);
 
-  const reportesFiltrados = filtroTipo === 'Todos'
-    ? reportesData
-    : reportesData.filter(r => r.tipo === filtroTipo);
+  const [filtroTipo, setFiltroTipo] = useState<'Todos' | TipoReporte>('Todos');
+  const [seleccionadoId, setSeleccionadoId] = useState<string | null>(null);
 
+  const hoy = useMemo(() => fechaHoyPeru(), []);
+
+  /* ---------- Calendario base: meses con actividad real ---------- */
+  const mesesConActividad = useMemo(() => {
+    const set = new Set<string>();
+    const registrar = (d: Date | null) => {
+      if (!d) return;
+      set.add(clave(d.getFullYear(), d.getMonth()));
+    };
+    for (const h of historias) {
+      registrar(parseFechaDDMMYYYY(h.fechaIngreso));
+      registrar(parseFechaDDMMYYYY(h.ultimaActualizacion));
+    }
+    for (const c of citasData) {
+      registrar(parseFechaDDMMYYYY(c.fecha));
+    }
+    for (const s of seguimientos) {
+      const d = new Date(s.fechaHora);
+      if (!Number.isNaN(d.getTime())) {
+        registrar(new Date(d.getFullYear(), d.getMonth(), 1));
+      }
+    }
+    // Garantiza que el mes actual aparezca aunque aún no tenga datos.
+    registrar(new Date(hoy.getFullYear(), hoy.getMonth(), 1));
+
+    return Array.from(set)
+      .map((k) => {
+        const [yStr, mStr] = k.split('-');
+        return { year: Number(yStr), month: Number(mStr) - 1 };
+      })
+      .sort((a, b) => b.year - a.year || b.month - a.month);
+  }, [historias, seguimientos, hoy]);
+
+  /* ---------- Cálculos por mes ---------- */
+  const metricasPorMes = useMemo(() => {
+    const mapa = new Map<
+      string,
+      {
+        citas: Cita[];
+        citasCompletadas: number;
+        citasConfirmadas: number;
+        citasPendientes: number;
+        citasCanceladas: number;
+        pacientesAtendidos: Set<string>;
+        historiasCreadas: number;
+        historiasActualizadas: number;
+        historiasCerradas: number;
+        seguimientosCount: number;
+        doctoresActivos: Set<string>;
+      }
+    >();
+
+    const bucket = (year: number, month: number) => {
+      const k = clave(year, month);
+      let entry = mapa.get(k);
+      if (!entry) {
+        entry = {
+          citas: [],
+          citasCompletadas: 0,
+          citasConfirmadas: 0,
+          citasPendientes: 0,
+          citasCanceladas: 0,
+          pacientesAtendidos: new Set(),
+          historiasCreadas: 0,
+          historiasActualizadas: 0,
+          historiasCerradas: 0,
+          seguimientosCount: 0,
+          doctoresActivos: new Set(),
+        };
+        mapa.set(k, entry);
+      }
+      return entry;
+    };
+
+    for (const c of citasData) {
+      const f = parseFechaDDMMYYYY(c.fecha);
+      if (!f) continue;
+      const b = bucket(f.getFullYear(), f.getMonth());
+      b.citas.push(c);
+      b.doctoresActivos.add(c.terapeuta);
+      if (c.estado === 'Completada') {
+        b.citasCompletadas += 1;
+        b.pacientesAtendidos.add(c.paciente);
+      } else if (c.estado === 'Confirmada') {
+        b.citasConfirmadas += 1;
+      } else if (c.estado === 'Pendiente') {
+        b.citasPendientes += 1;
+      } else if (c.estado === 'Cancelada') {
+        b.citasCanceladas += 1;
+      }
+    }
+
+    for (const h of historias) {
+      const ingreso = parseFechaDDMMYYYY(h.fechaIngreso);
+      if (ingreso) bucket(ingreso.getFullYear(), ingreso.getMonth()).historiasCreadas += 1;
+
+      const update = parseFechaDDMMYYYY(h.ultimaActualizacion);
+      if (update) {
+        const b = bucket(update.getFullYear(), update.getMonth());
+        b.historiasActualizadas += 1;
+        if (h.estado === 'Cerrada') b.historiasCerradas += 1;
+      }
+
+      if (h.terapeuta) {
+        // No tenemos fecha del seguimiento por doctor en el store base,
+        // así que sumamos al mes de su última actualización.
+        if (update) {
+          bucket(update.getFullYear(), update.getMonth()).doctoresActivos.add(h.terapeuta);
+        }
+      }
+    }
+
+    for (const s of seguimientos) {
+      const d = new Date(s.fechaHora);
+      if (Number.isNaN(d.getTime())) continue;
+      const b = bucket(d.getFullYear(), d.getMonth());
+      b.seguimientosCount += 1;
+      if (s.medico) b.doctoresActivos.add(s.medico);
+    }
+
+    return mapa;
+  }, [historias, seguimientos]);
+
+  /* ---------- Helper: agregado en un rango (para trimestrales) ---------- */
+  const metricasEnRango = (inicio: Date, fin: Date) => {
+    const dentro = (d: Date) => d >= inicio && d <= fin;
+    let citasTotales = 0;
+    let citasCompletadas = 0;
+    let citasCanceladas = 0;
+    const pacientesAtendidos = new Set<string>();
+    let historiasCreadas = 0;
+    let historiasCerradas = 0;
+    let seguimientosCount = 0;
+
+    for (const c of citasData) {
+      const f = parseFechaDDMMYYYY(c.fecha);
+      if (!f || !dentro(f)) continue;
+      citasTotales += 1;
+      if (c.estado === 'Completada') {
+        citasCompletadas += 1;
+        pacientesAtendidos.add(c.paciente);
+      }
+      if (c.estado === 'Cancelada') citasCanceladas += 1;
+    }
+    for (const h of historias) {
+      const ingreso = parseFechaDDMMYYYY(h.fechaIngreso);
+      if (ingreso && dentro(ingreso)) historiasCreadas += 1;
+      const update = parseFechaDDMMYYYY(h.ultimaActualizacion);
+      if (update && dentro(update) && h.estado === 'Cerrada') historiasCerradas += 1;
+    }
+    for (const s of seguimientos) {
+      const d = new Date(s.fechaHora);
+      if (Number.isNaN(d.getTime())) continue;
+      if (dentro(d)) seguimientosCount += 1;
+    }
+
+    return {
+      citasTotales,
+      citasCompletadas,
+      citasCanceladas,
+      pacientesAtendidos,
+      historiasCreadas,
+      historiasCerradas,
+      seguimientosCount,
+    };
+  };
+
+  /* ---------- Construcción de reportes ---------- */
+  const reportes = useMemo<Reporte[]>(() => {
+    const lista: Reporte[] = [];
+
+    /* Mensuales (uno por mes con actividad) */
+    for (const { year, month } of mesesConActividad) {
+      const { inicio, fin } = rangoMes(year, month);
+      const m = metricasPorMes.get(clave(year, month));
+      const esMesActual = year === hoy.getFullYear() && month === hoy.getMonth();
+      const esFuturo = inicio > hoy;
+
+      lista.push({
+        id: `mensual-${year}-${month}`,
+        titulo: `Reporte mensual · ${MESES_ES[month]} ${year}`,
+        tipo: 'Mensual',
+        fechaGeneracion: esFuturo
+          ? '-'
+          : esMesActual
+          ? formatearFechaCorta(hoy)
+          : formatearFechaCorta(fin),
+        generadoPor: 'Sistema',
+        estado: esFuturo ? 'En proceso' : 'Generado',
+        descripcion: `Resumen de actividad clínica de ${MESES_ES[month]} ${year}. Incluye citas, pacientes atendidos, historias clínicas y seguimientos generados.`,
+        periodoInicio: inicio,
+        periodoFin: fin,
+        datos: [
+          { label: 'Citas totales', value: String(m?.citas.length ?? 0) },
+          { label: 'Citas completadas', value: String(m?.citasCompletadas ?? 0) },
+          { label: 'Citas confirmadas', value: String(m?.citasConfirmadas ?? 0) },
+          { label: 'Citas pendientes', value: String(m?.citasPendientes ?? 0) },
+          { label: 'Citas canceladas', value: String(m?.citasCanceladas ?? 0) },
+          { label: 'Pacientes atendidos', value: String(m?.pacientesAtendidos.size ?? 0) },
+          { label: 'Historias creadas', value: String(m?.historiasCreadas ?? 0) },
+          { label: 'Historias actualizadas', value: String(m?.historiasActualizadas ?? 0) },
+          { label: 'Altas otorgadas', value: String(m?.historiasCerradas ?? 0) },
+          { label: 'Seguimientos registrados', value: String(m?.seguimientosCount ?? 0) },
+        ],
+      });
+    }
+
+    /* Trimestrales (Q1..Q4 por cada año con datos) */
+    const añosConDatos = Array.from(
+      new Set(mesesConActividad.map((m) => m.year))
+    ).sort((a, b) => b - a);
+
+    for (const year of añosConDatos) {
+      for (let q = 4; q >= 1; q--) {
+        const { inicio, fin } = rangoTrimestre(year, q);
+        // Solo incluir trimestres donde haya al menos un mes con actividad.
+        const tieneActividad = mesesConActividad.some(
+          (mm) => mm.year === year && mm.month >= (q - 1) * 3 && mm.month <= (q - 1) * 3 + 2
+        );
+        if (!tieneActividad) continue;
+        const m = metricasEnRango(inicio, fin);
+        const esFuturo = inicio > hoy;
+
+        lista.push({
+          id: `trimestral-${year}-Q${q}`,
+          titulo: `Reporte trimestral · Q${q} ${year}`,
+          tipo: 'Trimestral',
+          fechaGeneracion: esFuturo ? '-' : formatearFechaCorta(fin > hoy ? hoy : fin),
+          generadoPor: 'Sistema',
+          estado: esFuturo ? 'En proceso' : 'Generado',
+          descripcion: `Consolidado de actividad del trimestre Q${q} ${year} (${MESES_ES[(q - 1) * 3]} - ${MESES_ES[(q - 1) * 3 + 2]}). Incluye tendencias y métricas agregadas.`,
+          periodoInicio: inicio,
+          periodoFin: fin,
+          datos: [
+            { label: 'Citas totales del trimestre', value: String(m.citasTotales) },
+            { label: 'Citas completadas', value: String(m.citasCompletadas) },
+            { label: 'Tasa de asistencia', value: porcentaje(m.citasCompletadas, m.citasTotales) },
+            { label: 'Cancelaciones', value: String(m.citasCanceladas) },
+            { label: 'Pacientes atendidos', value: String(m.pacientesAtendidos.size) },
+            { label: 'Nuevos ingresos', value: String(m.historiasCreadas) },
+            { label: 'Altas terapéuticas', value: String(m.historiasCerradas) },
+            { label: 'Seguimientos registrados', value: String(m.seguimientosCount) },
+          ],
+        });
+      }
+    }
+
+    /* Indicadores de rendimiento por mes */
+    for (const { year, month } of mesesConActividad) {
+      const { inicio, fin } = rangoMes(year, month);
+      const m = metricasPorMes.get(clave(year, month));
+      const esFuturo = inicio > hoy;
+      const diasEnMes = fin.getDate();
+      const citasTotales = m?.citas.length ?? 0;
+      const completadas = m?.citasCompletadas ?? 0;
+      const canceladas = m?.citasCanceladas ?? 0;
+      const ocupacion = porcentaje(citasTotales, diasEnMes * 8); // referencia: 8 cupos/día
+
+      lista.push({
+        id: `indicadores-${year}-${month}`,
+        titulo: `Indicadores de rendimiento · ${MESES_ES[month]} ${year}`,
+        tipo: 'Indicadores',
+        fechaGeneracion: esFuturo ? '-' : formatearFechaCorta(fin > hoy ? hoy : fin),
+        generadoPor: 'Sistema',
+        estado: esFuturo ? 'En proceso' : 'Generado',
+        descripcion: `Indicadores clave de rendimiento (KPIs) del centro para ${MESES_ES[month]} ${year}.`,
+        periodoInicio: inicio,
+        periodoFin: fin,
+        datos: [
+          { label: 'Ocupación estimada', value: ocupacion },
+          { label: 'Tasa de asistencia', value: porcentaje(completadas, citasTotales) },
+          { label: 'Citas canceladas', value: porcentaje(canceladas, citasTotales) },
+          { label: 'Citas atendidas', value: String(completadas) },
+          { label: 'Seguimientos generados', value: String(m?.seguimientosCount ?? 0) },
+          { label: 'Doctores/Especialistas activos', value: String(m?.doctoresActivos.size ?? 0) },
+          { label: 'Pacientes atendidos', value: String(m?.pacientesAtendidos.size ?? 0) },
+        ],
+      });
+    }
+
+    // Orden: más recientes primero, tipo Mensual > Indicadores > Trimestral dentro del mismo período.
+    lista.sort((a, b) => {
+      const t = b.periodoInicio.getTime() - a.periodoInicio.getTime();
+      if (t !== 0) return t;
+      const orden: Record<TipoReporte, number> = { Mensual: 0, Indicadores: 1, Trimestral: 2 };
+      return orden[a.tipo] - orden[b.tipo];
+    });
+
+    return lista;
+  }, [mesesConActividad, metricasPorMes, hoy, historias, seguimientos]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* ---------- Selección y filtrado ---------- */
+  const reportesFiltrados =
+    filtroTipo === 'Todos' ? reportes : reportes.filter((r) => r.tipo === filtroTipo);
+
+  const seleccionado =
+    reportes.find((r) => r.id === seleccionadoId) ?? reportesFiltrados[0] ?? null;
+
+  /* ---------- Stats ---------- */
+  const stats = useMemo(() => {
+    return [
+      {
+        label: 'Total reportes',
+        value: reportes.length.toString(),
+        icon: '📄',
+        bg: 'from-green-50 to-green-100/50',
+        textColor: 'text-green-700',
+      },
+      {
+        label: 'Mensuales',
+        value: reportes.filter((r) => r.tipo === 'Mensual').length.toString(),
+        icon: '📊',
+        bg: 'from-blue-50 to-blue-100/50',
+        textColor: 'text-blue-700',
+      },
+      {
+        label: 'Trimestrales',
+        value: reportes.filter((r) => r.tipo === 'Trimestral').length.toString(),
+        icon: '📈',
+        bg: 'from-purple-50 to-purple-100/50',
+        textColor: 'text-purple-700',
+      },
+      {
+        label: 'Indicadores',
+        value: reportes.filter((r) => r.tipo === 'Indicadores').length.toString(),
+        icon: '🎯',
+        bg: 'from-yellow-50 to-yellow-100/50',
+        textColor: 'text-yellow-700',
+      },
+    ];
+  }, [reportes]);
+
+  /* ---------- Render ---------- */
   return (
     <div className="space-y-6">
-
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Reportes</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Genera y consulta reportes de actividad terapéutica, progreso de pacientes, indicadores de rendimiento y estadísticas del centro.
+            Los reportes se generan automáticamente a partir de las historias clínicas, citas y seguimientos registrados.
+            Se actualizan cada vez que ingresas información nueva al sistema.
           </p>
         </div>
-        <button className="px-5 py-2.5 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors shadow-sm shrink-0">
-          + Generar Reporte
-        </button>
       </div>
 
       {/* Stats Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: 'Total reportes', value: reportesData.length.toString(), icon: '📄', bg: 'from-green-50 to-green-100/50', textColor: 'text-green-700' },
-          { label: 'Generados', value: reportesData.filter(r => r.estado === 'Generado').length.toString(), icon: '✅', bg: 'from-blue-50 to-blue-100/50', textColor: 'text-blue-700' },
-          { label: 'Pendientes', value: reportesData.filter(r => r.estado === 'Pendiente').length.toString(), icon: '⏳', bg: 'from-yellow-50 to-yellow-100/50', textColor: 'text-yellow-700' },
-          { label: 'En proceso', value: reportesData.filter(r => r.estado === 'En proceso').length.toString(), icon: '🔄', bg: 'from-purple-50 to-purple-100/50', textColor: 'text-purple-700' },
-        ].map((stat, i) => (
+        {stats.map((stat, i) => (
           <div key={i} className={`bg-gradient-to-br ${stat.bg} border border-gray-100 rounded-2xl p-4 shadow-sm`}>
             <div className="flex items-center justify-between">
               <div>
@@ -173,16 +449,17 @@ export default function ReportesPage() {
         ))}
       </div>
 
-      {/* Filters */}
+      {/* Filtros */}
       <div className="flex items-center gap-2 flex-wrap">
-        {['Todos', 'Mensual', 'Trimestral', 'Individual', 'Indicadores'].map((e) => (
+        {(['Todos', 'Mensual', 'Trimestral', 'Indicadores'] as const).map((e) => (
           <button
             key={e}
             onClick={() => setFiltroTipo(e)}
-            className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${filtroTipo === e
-              ? 'bg-green-600 text-white shadow-md'
-              : 'bg-white text-gray-600 border border-gray-200 hover:border-green-300'
-              }`}
+            className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
+              filtroTipo === e
+                ? 'bg-green-600 text-white shadow-md'
+                : 'bg-white text-gray-600 border border-gray-200 hover:border-green-300'
+            }`}
           >
             {e !== 'Todos' && <span className="mr-1">{tipoIcons[e]}</span>}
             {e}
@@ -190,102 +467,93 @@ export default function ReportesPage() {
         ))}
       </div>
 
-      {/* Main Grid */}
+      {/* Grid principal */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-        {/* Left - Report Cards */}
+        {/* Izquierda - Cards de reporte */}
         <div className="lg:col-span-2 space-y-3">
-          {reportesFiltrados.map((r) => (
-            <div
-              key={r.id}
-              onClick={() => setSelectedReporte(r)}
-              className={`bg-white rounded-2xl border shadow-sm p-5 cursor-pointer transition-all duration-200 hover:shadow-md hover:border-green-200 ${selectedReporte?.id === r.id ? 'border-green-400 ring-1 ring-green-200' : 'border-gray-100'
-                }`}
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-green-50 flex items-center justify-center text-xl shrink-0">
-                    {tipoIcons[r.tipo]}
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-gray-800 text-sm">{r.titulo}</h3>
-                    <p className="text-xs text-gray-400 mt-1">
-                      {r.tipo} • Generado por {r.generadoPor} • {r.fechaGeneracion}
-                    </p>
-                  </div>
-                </div>
-                <span className={`px-3 py-1 rounded-full text-xs font-medium shrink-0 ${estadoStyles[r.estado]}`}>
-                  {r.estado}
-                </span>
-              </div>
-              <p className="text-sm text-gray-500 mt-3 line-clamp-2">
-                {r.descripcion}
+          {reportesFiltrados.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8 text-center">
+              <div className="text-4xl mb-3">📭</div>
+              <h3 className="font-semibold text-gray-700 mb-1">No hay reportes disponibles</h3>
+              <p className="text-sm text-gray-400">
+                Registra historias clínicas, citas o seguimientos para generar reportes automáticamente.
               </p>
             </div>
-          ))}
+          ) : (
+            reportesFiltrados.map((r) => (
+              <div
+                key={r.id}
+                onClick={() => setSeleccionadoId(r.id)}
+                className={`bg-white rounded-2xl border shadow-sm p-5 cursor-pointer transition-all duration-200 hover:shadow-md hover:border-green-200 ${
+                  seleccionado?.id === r.id ? 'border-green-400 ring-1 ring-green-200' : 'border-gray-100'
+                }`}
+              >
+                <div className="flex items-start justify-between">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-green-50 flex items-center justify-center text-xl shrink-0">
+                      {tipoIcons[r.tipo]}
+                    </div>
+                    <div>
+                      <h3 className="font-semibold text-gray-800 text-sm">{r.titulo}</h3>
+                      <p className="text-xs text-gray-400 mt-1">
+                        {r.tipo} • Generado por {r.generadoPor} • {r.fechaGeneracion}
+                      </p>
+                    </div>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-xs font-medium shrink-0 ${estadoStyles[r.estado]}`}>
+                    {r.estado}
+                  </span>
+                </div>
+                <p className="text-sm text-gray-500 mt-3 line-clamp-2">{r.descripcion}</p>
+              </div>
+            ))
+          )}
         </div>
 
-        {/* Right - Detail Panel */}
+        {/* Derecha - Detalle */}
         <div className="space-y-4">
-          {selectedReporte ? (
-            <>
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-                <div className="flex items-center gap-3 mb-4">
-                  <span className="text-2xl">{tipoIcons[selectedReporte.tipo]}</span>
-                  <div>
-                    <h3 className="font-semibold text-gray-800">{selectedReporte.titulo}</h3>
-                    <span className={`inline-block mt-1 px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[selectedReporte.estado]}`}>
-                      {selectedReporte.estado}
-                    </span>
+          {seleccionado ? (
+            <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+              <div className="flex items-center gap-3 mb-4">
+                <span className="text-2xl">{tipoIcons[seleccionado.tipo]}</span>
+                <div>
+                  <h3 className="font-semibold text-gray-800">{seleccionado.titulo}</h3>
+                  <span
+                    className={`inline-block mt-1 px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[seleccionado.estado]}`}
+                  >
+                    {seleccionado.estado}
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-sm text-gray-600 mb-5">{seleccionado.descripcion}</p>
+
+              <div className="bg-gray-50 rounded-xl p-3 mb-4 text-xs text-gray-500">
+                <strong className="text-gray-700">Período:</strong>{' '}
+                {formatearFechaCorta(seleccionado.periodoInicio)} – {formatearFechaCorta(seleccionado.periodoFin)}
+              </div>
+
+              <div className="space-y-2">
+                {seleccionado.datos.map((d, i) => (
+                  <div
+                    key={i}
+                    className="flex justify-between items-center py-2 border-b border-gray-50 last:border-0"
+                  >
+                    <span className="text-sm text-gray-500">{d.label}</span>
+                    <span className="text-sm font-bold text-gray-800">{d.value}</span>
                   </div>
-                </div>
-
-                <p className="text-sm text-gray-600 mb-5">
-                  {selectedReporte.descripcion}
-                </p>
-
-                <div className="space-y-2">
-                  {selectedReporte.datos.map((d, i) => (
-                    <div key={i} className="flex justify-between items-center py-2 border-b border-gray-50 last:border-0">
-                      <span className="text-sm text-gray-500">{d.label}</span>
-                      <span className="text-sm font-bold text-gray-800">{d.value}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex gap-2 mt-5">
-                  <button className="flex-1 px-4 py-2.5 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors">
-                    📥 Descargar PDF
-                  </button>
-                  <button className="flex-1 px-4 py-2.5 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors">
-                    🖨️ Imprimir
-                  </button>
-                </div>
+                ))}
               </div>
 
-              {/* Recent reports */}
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-                <h3 className="font-semibold text-gray-700 text-sm mb-3">Reportes relacionados</h3>
-                <div className="space-y-2">
-                  {reportesData
-                    .filter(r => r.tipo === selectedReporte.tipo && r.id !== selectedReporte.id)
-                    .slice(0, 3)
-                    .map((r, i) => (
-                      <div
-                        key={i}
-                        onClick={() => setSelectedReporte(r)}
-                        className="flex items-center gap-3 p-2 rounded-xl hover:bg-gray-50 transition-colors cursor-pointer"
-                      >
-                        <span className="text-lg">{tipoIcons[r.tipo]}</span>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-gray-700 truncate">{r.titulo}</p>
-                          <p className="text-xs text-gray-400">{r.fechaGeneracion}</p>
-                        </div>
-                      </div>
-                    ))}
-                </div>
+              <div className="flex gap-2 mt-5">
+                <button className="flex-1 px-4 py-2.5 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors">
+                  Descargar PDF
+                </button>
+                <button className="flex-1 px-4 py-2.5 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors">
+                  Imprimir
+                </button>
               </div>
-            </>
+            </div>
           ) : (
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8 text-center">
               <div className="text-4xl mb-3">📈</div>

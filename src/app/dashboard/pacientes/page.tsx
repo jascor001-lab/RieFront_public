@@ -1,11 +1,16 @@
-// app/dashboard/pacientes/page.tsx
+﻿// app/dashboard/pacientes/page.tsx
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useAuthStore } from '@/store/useAuthStore';
+import { useHistoriasStore, type HistoriaClinica, type SeguimientoClinico } from '@/store/useHistoriasStore';
+import { fechaHoyPeruStr, parseFechaDDMMYYYY, type Cita } from '@/data/citasMock';
+import { useCitasStore } from '@/store/useCitasStore';
 
 type Paciente = {
   id: number;
+  historiaId?: number;
   nombres: string;
   apellidos: string;
   edad: number;
@@ -22,38 +27,207 @@ type Paciente = {
   sesiones: number;
 };
 
-const pacientesData: Paciente[] = [
-  { id: 1, nombres: 'Luciana', apellidos: 'Díaz García', edad: 8, dni: '65325466', fechaNacimiento: '12/04/2018', telefono: '999-888-777', email: 'madre.luciana@email.com', distrito: 'La Molina', diagnostico: 'Trastorno del lenguaje', terapeuta: 'Andrea Molinelli', estado: 'Activo', ultimaCita: '22/04/2026', proximaCita: '25/04/2026', sesiones: 24 },
-  { id: 2, nombres: 'Carlos', apellidos: 'Mendoza Ruiz', edad: 6, dni: '71234567', fechaNacimiento: '08/11/2019', telefono: '987-654-321', email: 'padre.carlos@email.com', distrito: 'Miraflores', diagnostico: 'TDAH', terapeuta: 'María Fernanda', estado: 'Activo', ultimaCita: '23/04/2026', proximaCita: '26/04/2026', sesiones: 12 },
-  { id: 3, nombres: 'Ana', apellidos: 'Torres Vega', edad: 5, dni: '72345678', fechaNacimiento: '15/03/2021', telefono: '956-789-012', email: 'madre.ana@email.com', distrito: 'San Borja', diagnostico: 'Trastorno del procesamiento sensorial', terapeuta: 'Patricia Sánchez', estado: 'Activo', ultimaCita: '20/04/2026', proximaCita: '24/04/2026', sesiones: 8 },
-  { id: 4, nombres: 'Diego', apellidos: 'Ramírez Luna', edad: 10, dni: '60123456', fechaNacimiento: '22/07/2015', telefono: '944-555-666', email: 'padre.diego@email.com', distrito: 'Surco', diagnostico: 'Dislexia', terapeuta: 'Andrea Molinelli', estado: 'Activo', ultimaCita: '24/04/2026', proximaCita: '28/04/2026', sesiones: 36 },
-  { id: 5, nombres: 'Valentina', apellidos: 'Flores Díaz', edad: 7, dni: '70987654', fechaNacimiento: '30/01/2019', telefono: '933-444-555', email: 'madre.valentina@email.com', distrito: 'San Isidro', diagnostico: 'Ansiedad infantil', terapeuta: 'María Fernanda', estado: 'Activo', ultimaCita: '21/04/2026', proximaCita: '25/04/2026', sesiones: 16 },
-  { id: 6, nombres: 'Mateo', apellidos: 'García Pérez', edad: 4, dni: '73456789', fechaNacimiento: '10/09/2021', telefono: '955-222-333', email: 'madre.mateo@email.com', distrito: 'Jesús María', diagnostico: 'Retraso del desarrollo motor', terapeuta: 'Patricia Sánchez', estado: 'Inactivo', ultimaCita: '10/03/2026', proximaCita: '-', sesiones: 6 },
-  { id: 7, nombres: 'Isabella', apellidos: 'López Cruz', edad: 9, dni: '64567890', fechaNacimiento: '05/06/2016', telefono: '966-111-222', email: 'madre.isabella@email.com', distrito: 'La Molina', diagnostico: 'Trastorno de articulación', terapeuta: 'Andrea Molinelli', estado: 'Alta', ultimaCita: '01/03/2026', proximaCita: '-', sesiones: 42 },
-  { id: 8, nombres: 'Santiago', apellidos: 'Quispe Rojas', edad: 3, dni: '74567890', fechaNacimiento: '18/12/2022', telefono: '977-888-999', email: 'padre.santiago@email.com', distrito: 'Pueblo Libre', diagnostico: 'Retraso en el habla', terapeuta: 'Andrea Molinelli', estado: 'Activo', ultimaCita: '23/04/2026', proximaCita: '27/04/2026', sesiones: 4 },
-];
+type AdmisionApiItem = {
+  name?: string;
+  lastname?: string;
+  apellido_paterno?: string;
+  apellido_materno?: string;
+  dni?: string | number | null;
+  numero_documento?: string | number | null;
+  birthdate?: string | null;
+  age?: string | number | null;
+  phone?: string | number | null;
+  email?: string | null;
+  addres?: string | null;
+  address?: string | null;
+};
+
+function StatIcon({ tipo }: { tipo: 'total' | 'activos' | 'inactivos' | 'alta' }) {
+  if (tipo === 'total') {
+    return (
+      <svg className="h-6 w-6 text-green-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5V4H2v16h5m10 0v-2a4 4 0 00-4-4H9a4 4 0 00-4 4v2m12 0H7m6-10a2 2 0 11-4 0 2 2 0 014 0z" />
+      </svg>
+    );
+  }
+  if (tipo === 'activos') {
+    return (
+      <svg className="h-6 w-6 text-blue-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+      </svg>
+    );
+  }
+  if (tipo === 'inactivos') {
+    return (
+      <svg className="h-6 w-6 text-yellow-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 12H6" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="h-6 w-6 text-purple-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+    </svg>
+  );
+}
 
 const estadoStyles: Record<string, string> = {
-  'Activo': 'bg-green-100 text-green-700',
-  'Inactivo': 'bg-gray-100 text-gray-600',
-  'Alta': 'bg-blue-100 text-blue-700',
+  Activo: 'bg-green-100 text-green-700',
+  Inactivo: 'bg-gray-100 text-gray-600',
+  Alta: 'bg-blue-100 text-blue-700',
 };
+
+function mapEstado(estadoHc: HistoriaClinica['estado']): Paciente['estado'] {
+  if (estadoHc === 'Cerrada') return 'Alta';
+  if (estadoHc.startsWith('En')) return 'Inactivo';
+  return 'Activo';
+}
+
+function splitNombreCompleto(nombre: string): { nombres: string; apellidos: string } {
+  const parts = nombre.trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return { nombres: parts[0] || 'Paciente', apellidos: '' };
+  return {
+    nombres: parts.slice(0, -2).join(' ') || parts[0],
+    apellidos: parts.slice(-2).join(' '),
+  };
+}
+
+function normalizarDni(raw: unknown): string {
+  return String(raw ?? '').replace(/\D/g, '').trim();
+}
+
+function normalizarNombreCompleto(raw: string): string {
+  const parts = raw
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return '';
+  const deduped: string[] = [];
+  for (const part of parts) {
+    const last = deduped[deduped.length - 1];
+    if (last && last.toLowerCase() === part.toLowerCase()) continue;
+    deduped.push(part);
+  }
+  return deduped.join(' ');
+}
+
+function obtenerCitasPacientePorDni(dni: string, citas: Cita[]) {
+  const dniNorm = normalizarDni(dni);
+  const todas = citas.filter((c) => normalizarDni(c.dni) === dniNorm);
+  const hoy = parseFechaDDMMYYYY(fechaHoyPeruStr())?.getTime() ?? 0;
+
+  const ordenadas = [...todas].sort((a, b) => {
+    const da = parseFechaDDMMYYYY(a.fecha)?.getTime() ?? 0;
+    const db = parseFechaDDMMYYYY(b.fecha)?.getTime() ?? 0;
+    if (da !== db) return da - db;
+    return a.hora.localeCompare(b.hora);
+  });
+
+  const ultima = [...ordenadas].reverse().find((c) => (parseFechaDDMMYYYY(c.fecha)?.getTime() ?? 0) <= hoy);
+  const proxima = ordenadas.find((c) => (parseFechaDDMMYYYY(c.fecha)?.getTime() ?? 0) >= hoy);
+
+  return {
+    ultimaCita: ultima?.fecha ?? '-',
+    proximaCita: proxima?.fecha ?? '-',
+  };
+}
+
+function sesionesPorHistoria(idHistoria: number, seguimientos: SeguimientoClinico[]): number {
+  return seguimientos.filter((s) => s.historiaId === idHistoria).length;
+}
 
 export default function PacientesPage() {
   const [buscar, setBuscar] = useState('');
   const [filtroEstado, setFiltroEstado] = useState<string>('Todos');
   const [selectedPaciente, setSelectedPaciente] = useState<Paciente | null>(null);
+  const [admisionByDni, setAdmisionByDni] = useState<Record<string, AdmisionApiItem>>({});
+
+  const usuarioActual = useAuthStore((state) => state.user);
+  const citas = useCitasStore((state) => state.citas);
+  const historias = useHistoriasStore((state) => state.historias);
+  const seguimientos = useHistoriasStore((state) => state.seguimientos);
+
+  const esAdministrador = useMemo(() => {
+    const area = (usuarioActual?.area || '').toLowerCase();
+    return area === 'administracion';
+  }, [usuarioActual?.area]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const cargarAdmision = async () => {
+      try {
+        const res = await fetch('/api/admision', { method: 'GET', cache: 'no-store' });
+        if (!res.ok) return;
+        const body = await res.json().catch(() => []);
+        const rows: AdmisionApiItem[] = Array.isArray(body)
+          ? body.filter((x): x is AdmisionApiItem => !!x && typeof x === 'object')
+          : [];
+        const map: Record<string, AdmisionApiItem> = {};
+        // Último registro por DNI gana (se asume más reciente por orden de inserción).
+        for (let i = rows.length - 1; i >= 0; i -= 1) {
+          const row = rows[i];
+          const dni = normalizarDni(row.dni ?? row.numero_documento ?? '');
+          if (!dni || map[dni]) continue;
+          map[dni] = row;
+        }
+        if (!cancelled) setAdmisionByDni(map);
+      } catch {
+        // mantener datos actuales
+      }
+    };
+    void cargarAdmision();
+    return () => {
+      cancelled = true;
+    };
+  }, [historias.length]);
+
+  const pacientesData = useMemo<Paciente[]>(() => {
+    const dnis = new Set<string>([
+      ...Object.keys(admisionByDni),
+      ...historias.map((h) => normalizarDni(h.dni)).filter(Boolean),
+    ]);
+
+    return Array.from(dnis).map((dniNorm, idx) => {
+      const historia = historias.find((h) => normalizarDni(h.dni) === dniNorm);
+      const adm = admisionByDni[dniNorm];
+      const nombreDesdeAdm = [adm?.name, adm?.lastname || adm?.apellido_paterno, adm?.apellido_materno]
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+      const nombreFinal = normalizarNombreCompleto(nombreDesdeAdm || historia?.paciente || `Paciente ${dniNorm}`);
+      const partes = splitNombreCompleto(nombreFinal);
+      const resumenCitas = obtenerCitasPacientePorDni(dniNorm, citas);
+      const edadAdm = Number.parseInt(String(adm?.age ?? ''), 10);
+      const idFallback = Number.parseInt(dniNorm.slice(-8), 10) || idx + 1;
+      return {
+        id: historia?.id ?? idFallback,
+        historiaId: historia?.id,
+        nombres: partes.nombres,
+        apellidos: partes.apellidos,
+        edad: Number.isFinite(edadAdm) ? edadAdm : (historia?.edad ?? 0),
+        dni: historia?.dni || dniNorm,
+        fechaNacimiento: adm?.birthdate || '-',
+        telefono: String(adm?.phone ?? '').trim() || historia?.telefono || '-',
+        email: String(adm?.email ?? '').trim() || historia?.email || '-',
+        distrito: String(adm?.addres ?? adm?.address ?? '').trim() || historia?.distrito || '-',
+        diagnostico: historia?.diagnostico || '-',
+        terapeuta: historia?.terapeuta || '-',
+        estado: historia ? mapEstado(historia.estado) : 'Activo',
+        ultimaCita: resumenCitas.ultimaCita,
+        proximaCita: resumenCitas.proximaCita,
+        sesiones: historia ? sesionesPorHistoria(historia.id, seguimientos) : 0,
+      };
+    });
+  }, [historias, seguimientos, citas, admisionByDni]);
 
   const pacientesFiltrados = useMemo(() => {
-    const filtrados = pacientesData.filter(p => {
+    const filtrados = pacientesData.filter((p) => {
       const matchBuscar = `${p.nombres} ${p.apellidos} ${p.dni}`.toLowerCase().includes(buscar.toLowerCase());
       const matchEstado = filtroEstado === 'Todos' || p.estado === filtroEstado;
       return matchBuscar && matchEstado;
     });
-
-    // Mostrar solo los ultimos 6 pacientes registrados (ids mas altos).
     return [...filtrados].sort((a, b) => b.id - a.id).slice(0, 6);
-  }, [buscar, filtroEstado]);
+  }, [buscar, filtroEstado, pacientesData]);
 
   useEffect(() => {
     if (selectedPaciente && !pacientesFiltrados.some((p) => p.id === selectedPaciente.id)) {
@@ -63,27 +237,21 @@ export default function PacientesPage() {
 
   return (
     <div className="space-y-6">
-
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Pacientes</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Registro y gestión de pacientes. Consulta su información personal, historial de sesiones y datos clínicos.
+            Gestión unificada: los pacientes se sincronizan automáticamente con Historias Clínicas.
           </p>
         </div>
-        <button className="px-5 py-2.5 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors shadow-sm shrink-0">
-          + Nuevo Paciente
-        </button>
       </div>
 
-      {/* Stats Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
-          { label: 'Total pacientes', value: pacientesData.length.toString(), icon: '👥', bg: 'from-green-50 to-green-100/50', textColor: 'text-green-700' },
-          { label: 'Activos', value: pacientesData.filter(p => p.estado === 'Activo').length.toString(), icon: '✅', bg: 'from-blue-50 to-blue-100/50', textColor: 'text-blue-700' },
-          { label: 'Inactivos', value: pacientesData.filter(p => p.estado === 'Inactivo').length.toString(), icon: '⏸️', bg: 'from-yellow-50 to-yellow-100/50', textColor: 'text-yellow-700' },
-          { label: 'Dados de alta', value: pacientesData.filter(p => p.estado === 'Alta').length.toString(), icon: '🎓', bg: 'from-purple-50 to-purple-100/50', textColor: 'text-purple-700' },
+          { label: 'Total pacientes', value: pacientesData.length.toString(), tipo: 'total' as const, bg: 'from-green-50 to-green-100/50', textColor: 'text-green-700' },
+          { label: 'Activos', value: pacientesData.filter((p) => p.estado === 'Activo').length.toString(), tipo: 'activos' as const, bg: 'from-blue-50 to-blue-100/50', textColor: 'text-blue-700' },
+          { label: 'Inactivos', value: pacientesData.filter((p) => p.estado === 'Inactivo').length.toString(), tipo: 'inactivos' as const, bg: 'from-yellow-50 to-yellow-100/50', textColor: 'text-yellow-700' },
+          { label: 'Dados de alta', value: pacientesData.filter((p) => p.estado === 'Alta').length.toString(), tipo: 'alta' as const, bg: 'from-purple-50 to-purple-100/50', textColor: 'text-purple-700' },
         ].map((stat, i) => (
           <div key={i} className={`bg-gradient-to-br ${stat.bg} border border-gray-100 rounded-2xl p-4 shadow-sm`}>
             <div className="flex items-center justify-between">
@@ -91,13 +259,14 @@ export default function PacientesPage() {
                 <p className="text-xs text-gray-500 font-medium">{stat.label}</p>
                 <p className={`text-2xl font-bold mt-1 ${stat.textColor}`}>{stat.value}</p>
               </div>
-              <span className="text-2xl">{stat.icon}</span>
+              <span aria-hidden>
+                <StatIcon tipo={stat.tipo} />
+              </span>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Search and Filters */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-4 py-2.5 flex-1">
           <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -128,10 +297,7 @@ export default function PacientesPage() {
         </div>
       </div>
 
-      {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-        {/* Left - Patient List */}
         <div className="lg:col-span-2">
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
             <table className="w-full text-sm">
@@ -140,9 +306,8 @@ export default function PacientesPage() {
                   <th className="p-4 text-left font-medium">Paciente</th>
                   <th className="p-4 text-left font-medium">Edad</th>
                   <th className="p-4 text-left font-medium">Diagnóstico</th>
-                  <th className="p-4 text-left font-medium">Doctor/Especialista</th>
+                  <th className="p-4 text-left font-medium">Doctor</th>
                   <th className="p-4 text-left font-medium">Estado</th>
-                  <th className="p-4 text-left font-medium">Sesiones</th>
                 </tr>
               </thead>
               <tbody>
@@ -157,7 +322,7 @@ export default function PacientesPage() {
                     <td className="p-4">
                       <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-full bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center text-xs font-bold text-white shadow-sm">
-                          {p.nombres[0]}{p.apellidos[0]}
+                          {(p.nombres[0] || 'P')}{(p.apellidos[0] || '')}
                         </div>
                         <div>
                           <p className="font-medium text-gray-700">{p.nombres} {p.apellidos}</p>
@@ -166,14 +331,13 @@ export default function PacientesPage() {
                       </div>
                     </td>
                     <td className="p-4 text-gray-600">{p.edad} años</td>
-                    <td className="p-4 text-gray-600 max-w-[150px] truncate">{p.diagnostico}</td>
+                    <td className="p-4 text-gray-600 max-w-[180px] truncate" title={p.diagnostico}>{p.diagnostico}</td>
                     <td className="p-4 text-gray-600">{p.terapeuta}</td>
                     <td className="p-4">
                       <span className={`px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[p.estado]}`}>
                         {p.estado}
                       </span>
                     </td>
-                    <td className="p-4 text-gray-600 font-medium">{p.sesiones}</td>
                   </tr>
                 ))}
               </tbody>
@@ -181,14 +345,13 @@ export default function PacientesPage() {
           </div>
         </div>
 
-        {/* Right - Detail Panel */}
         <div className="space-y-4">
           {selectedPaciente ? (
             <>
               <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
                 <div className="text-center mb-5">
                   <div className="w-16 h-16 rounded-full bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center text-xl font-bold text-white mx-auto shadow-lg">
-                    {selectedPaciente.nombres[0]}{selectedPaciente.apellidos[0]}
+                    {(selectedPaciente.nombres[0] || 'P')}{(selectedPaciente.apellidos[0] || '')}
                   </div>
                   <h3 className="font-semibold text-gray-800 mt-3">{selectedPaciente.nombres} {selectedPaciente.apellidos}</h3>
                   <span className={`inline-block mt-1 px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[selectedPaciente.estado]}`}>
@@ -205,7 +368,7 @@ export default function PacientesPage() {
                     { label: 'Distrito', value: selectedPaciente.distrito },
                     { label: 'Diagnóstico', value: selectedPaciente.diagnostico },
                     { label: 'Doctor/Especialista', value: selectedPaciente.terapeuta },
-                    { label: 'Total sesiones', value: selectedPaciente.sesiones.toString() },
+                    { label: 'Visitas registradas', value: selectedPaciente.sesiones.toString() },
                   ].map((item, i) => (
                     <div key={i} className="flex justify-between items-center py-1.5 border-b border-gray-50 last:border-0">
                       <span className="text-xs text-gray-400">{item.label}</span>
@@ -215,16 +378,62 @@ export default function PacientesPage() {
                 </div>
 
                 <div className="flex gap-2 mt-5">
-                  <Link href={`/dashboard/pacientes/${selectedPaciente.id}/historia-clinica`} className="flex-1 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors text-center">
-                    Ver historial
-                  </Link>
-                  <Link href={`/dashboard/historias-clinicas/editar/${selectedPaciente.id}`} className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors text-center">
-                    Editar
-                  </Link>
+                  {selectedPaciente.historiaId ? (
+                    <Link
+                      href={`/dashboard/pacientes/${selectedPaciente.historiaId}/historia-clinica`}
+                      className="flex-1 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors text-center"
+                    >
+                      Ver historial
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      title="Sin historia clínica local asociada"
+                      className="flex-1 px-4 py-2 bg-gray-100 text-gray-400 rounded-xl text-sm font-medium cursor-not-allowed"
+                    >
+                      Ver historial
+                    </button>
+                  )}
+                  {esAdministrador ? (
+                    selectedPaciente.historiaId ? (
+                      <Link
+                        href={`/dashboard/historias-clinicas/editar/${selectedPaciente.historiaId}`}
+                        className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors text-center"
+                      >
+                        Editar
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        title="Sin historia clínica local asociada"
+                        className="flex-1 px-4 py-2 bg-gray-100 text-gray-400 rounded-xl text-sm font-medium cursor-not-allowed"
+                      >
+                        Editar
+                      </button>
+                    )
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      title="Solo el administrador puede editar pacientes"
+                      className="flex-1 px-4 py-2 bg-gray-100 text-gray-400 rounded-xl text-sm font-medium cursor-not-allowed flex items-center justify-center gap-1.5"
+                    >
+                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 11c0-1.657-1.343-3-3-3S6 9.343 6 11m12 0a6 6 0 11-12 0 6 6 0 0112 0zM9 11V7a3 3 0 116 0v4" />
+                      </svg>
+                      Editar
+                    </button>
+                  )}
                 </div>
+                {!esAdministrador && (
+                  <p className="text-[11px] text-gray-400 mt-2 text-center">
+                    La edición de pacientes está restringida al rol <strong>Administrador</strong>.
+                  </p>
+                )}
               </div>
 
-              {/* Last appointments */}
               <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
                 <h3 className="font-semibold text-gray-700 text-sm mb-3">Últimas citas</h3>
                 <div className="space-y-2">
@@ -241,7 +450,11 @@ export default function PacientesPage() {
             </>
           ) : (
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8 text-center">
-              <div className="text-4xl mb-3">👤</div>
+              <div className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-full bg-green-50 text-green-700">
+                <svg className="h-7 w-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+                </svg>
+              </div>
               <h3 className="font-semibold text-gray-700 mb-1">Selecciona un paciente</h3>
               <p className="text-sm text-gray-400">
                 Haz clic en un paciente de la tabla para ver su información detallada.
@@ -249,8 +462,8 @@ export default function PacientesPage() {
             </div>
           )}
         </div>
-
       </div>
     </div>
   );
 }
+

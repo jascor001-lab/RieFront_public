@@ -4,7 +4,9 @@ import { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
-import { getBackendOrigin, getBackendEvolucionBase } from '@/lib/backendOrigin';
+import { useCitasStore } from '@/store/useCitasStore';
+import { getBackendOrigin, getBackendEvolucionBase, getBackendTriajeBase } from '@/lib/backendOrigin';
+import { fechaHoyPeruStr, type Cita } from '@/data/citasMock';
 import {
   type EvolucionApiItem,
   parsearListaEvolucionApi,
@@ -26,6 +28,30 @@ function textoSeguimientoBd(v: unknown): string | null {
   return s;
 }
 
+/** Fecha actual en zona horaria de Lima/Perú en formato YYYY-MM-DD para inputs `type="date"`. */
+function obtenerFechaPeruHoy(): string {
+  // 'en-CA' devuelve YYYY-MM-DD; el timeZone fija el día sin importar la zona del navegador.
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+}
+
+function isoToDdMmYyyy(isoDate: string): string {
+  const [yyyy, mm, dd] = isoDate.split('-');
+  if (!yyyy || !mm || !dd) return fechaHoyPeruStr();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function horaActualPeruHHmm(): string {
+  const parts = new Intl.DateTimeFormat('es-PE', {
+    timeZone: 'America/Lima',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date());
+  const hour = parts.find((p) => p.type === 'hour')?.value ?? '08';
+  const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
+  return `${hour}:${minute}`;
+}
+
 function fusionarTextoCampo(prev: string, next: string, maxLen = 6000): string {
   const p = prev.trim();
   const n = next.trim();
@@ -36,9 +62,25 @@ function fusionarTextoCampo(prev: string, next: string, maxLen = 6000): string {
   return merged.length > maxLen ? `${merged.slice(0, maxLen)}…` : merged;
 }
 
+function construirNombreCompletoSinDuplicados(...parts: Array<string | undefined>): string {
+  const tokens = parts
+    .map((p) => (p || '').trim())
+    .filter(Boolean)
+    .flatMap((p) => p.split(/\s+/).filter(Boolean));
+  const salida: string[] = [];
+  for (const token of tokens) {
+    const prev = salida[salida.length - 1];
+    if (prev && prev.toLowerCase() === token.toLowerCase()) continue;
+    salida.push(token);
+  }
+  return salida.join(' ').trim();
+}
+
 export default function NuevaHistoriaPage() {
   const router = useRouter();
   const { historias, addHistoria, updateHistoria } = useHistoriasStore();
+  const citas = useCitasStore((s) => s.citas);
+  const addCita = useCitasStore((s) => s.addCita);
   const [activeTab, setActiveTab] = useState<TabType>('validacion');
   const [isValidando, setIsValidando] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -55,6 +97,9 @@ export default function NuevaHistoriaPage() {
   const [seguimientoTabActiva, setSeguimientoTabActiva] = useState(0);
   const [historiaExistenteId, setHistoriaExistenteId] = useState<number | null>(null);
   const [validacionError, setValidacionError] = useState('');
+  /** DNI ya persistido en BD vía POST /admision. Evita duplicar al avanzar entre pestañas. */
+  const [admisionGuardadaParaDni, setAdmisionGuardadaParaDni] = useState<string>('');
+  const [triajeGuardadoParaDni, setTriajeGuardadoParaDni] = useState<string>('');
 
   /** Solo cambia al agregar/quitar filas en Zustand para esta historia; evita depender de todo el store. */
   const seguimientosSesionKey = useHistoriasStore((s) => {
@@ -82,7 +127,7 @@ export default function NuevaHistoriaPage() {
     apellidoMaterno: '',
     tipoDocumento: 'DNI' as 'DNI' | 'CE',
     dni: '',
-    fechaAdmision: '',
+    fechaAdmision: obtenerFechaPeruHoy(),
     fechaNacimiento: '',
     genero: '',
     edad: '',
@@ -167,6 +212,160 @@ export default function NuevaHistoriaPage() {
     setFormData(prev => ({ ...prev, [name]: value }));
   };
 
+  const limpiarCamposTriajeYClinicos = () => {
+    setFormData((prev) => ({
+      ...prev,
+      // Triaje
+      peso: '',
+      talla: '',
+      temperatura: '',
+      imc: '',
+      condicionInmunologica: '',
+      enfermedadesHereditarias: '',
+      medicamentos: '',
+      // Datos clínicos
+      diagnostico: '',
+      doctorEspecialista: '',
+      fechaPrimeraConsulta: '',
+      resumenClinico: '',
+    }));
+  };
+
+  const firstNonEmpty = (obj: Record<string, unknown>, keys: string[]): string => {
+    for (const key of keys) {
+      const raw = obj[key];
+      if (raw == null) continue;
+      const value = String(raw).trim();
+      if (value) return value;
+    }
+    return '';
+  };
+
+  const normalizarDni = (value: unknown): string => String(value ?? '').replace(/\D/g, '').trim();
+
+  const getDniFromTriajeItem = (item: Record<string, unknown>): string =>
+    normalizarDni(
+      item.dni ??
+      item.dni_paciente ??
+      item.dniPaciente ??
+      item.numero_documento ??
+      item.numeroDocumento ??
+      item.documento ??
+      item.doc ??
+      ''
+    );
+
+  const extractTriajeByDni = (raw: unknown, dni: string): Record<string, unknown> | null => {
+    const objetivo = normalizarDni(dni);
+    if (!objetivo) return null;
+
+    if (Array.isArray(raw)) {
+      for (const it of raw) {
+        const found = extractTriajeByDni(it, objetivo);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    if (!raw || typeof raw !== 'object') return null;
+    const obj = raw as Record<string, unknown>;
+    const nested = obj.data;
+    if (nested != null) {
+      const foundNested = extractTriajeByDni(nested, objetivo);
+      if (foundNested) return foundNested;
+    }
+    return getDniFromTriajeItem(obj) === objetivo ? obj : null;
+  };
+
+  const payloadToTriajeItem = (raw: unknown): Record<string, unknown> | null => {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const obj = raw as Record<string, unknown>;
+      const nested = obj.data;
+      if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+        return nested as Record<string, unknown>;
+      }
+      return obj;
+    }
+    if (Array.isArray(raw)) {
+      const first = raw.find((it) => it && typeof it === 'object' && !Array.isArray(it));
+      return (first as Record<string, unknown>) || null;
+    }
+    return null;
+  };
+
+  const aplicarTriajeExistenteEnFormulario = (raw: unknown) => {
+    const item = payloadToTriajeItem(raw);
+    if (!item) return;
+
+    const generoRaw = firstNonEmpty(item, ['genero', 'gender', 'sexo']);
+    const generoNormalizado =
+      generoRaw === 'F' || generoRaw.toLowerCase() === 'femenino'
+        ? 'Femenino'
+        : generoRaw === 'M' || generoRaw.toLowerCase() === 'masculino'
+          ? 'Masculino'
+          : '';
+
+    const fechaPrimera =
+      firstNonEmpty(item, ['fecha_primera_consulta', 'fechaPrimeraConsulta', 'fecha_consulta']).slice(0, 10);
+
+    setFormData((prev) => ({
+      ...prev,
+      // Admisión (cuando venga en backend triaje)
+      nombrePaciente: firstNonEmpty(item, ['name', 'nombre', 'nombres', 'paciente']) || prev.nombrePaciente,
+      apellidoPaterno: firstNonEmpty(item, ['lastname', 'apellido_paterno', 'apellidoPaterno']) || prev.apellidoPaterno,
+      apellidoMaterno: firstNonEmpty(item, ['apellido_materno', 'apellidoMaterno', 'lastname2']) || prev.apellidoMaterno,
+      fechaNacimiento: firstNonEmpty(item, ['birthdate', 'fecha_nacimiento', 'fechaNacimiento']).slice(0, 10) || prev.fechaNacimiento,
+      edad: firstNonEmpty(item, ['age', 'edad']) || prev.edad,
+      telefono: firstNonEmpty(item, ['phone', 'telefono', 'celular']) || prev.telefono,
+      email: firstNonEmpty(item, ['email', 'correo']) || prev.email,
+      direccion: firstNonEmpty(item, ['addres', 'address', 'direccion']) || prev.direccion,
+      // Triaje
+      peso: firstNonEmpty(item, ['peso', 'weight']) || prev.peso,
+      talla: firstNonEmpty(item, ['talla', 'height']) || prev.talla,
+      temperatura: firstNonEmpty(item, ['temperatura', 'temperature']) || prev.temperatura,
+      imc: firstNonEmpty(item, ['imc', 'bmi']) || prev.imc,
+      condicionInmunologica:
+        firstNonEmpty(item, ['condicion_inmunologica', 'condicionInmunologica', 'condicioninmunologica', 'inmunologica']) || prev.condicionInmunologica,
+      enfermedadesHereditarias:
+        firstNonEmpty(item, ['enfermedades_hereditarias', 'enfermedadesHereditarias', 'enfermedadeshereditarias', 'hereditarias']) || prev.enfermedadesHereditarias,
+      medicamentos: firstNonEmpty(item, ['medicamentos', 'medication']) || prev.medicamentos,
+      // Datos clínicos
+      diagnostico: firstNonEmpty(item, ['diagnostico', 'dx']) || prev.diagnostico,
+      doctorEspecialista:
+        firstNonEmpty(item, ['doctor_especialista', 'doctorEspecialista', 'medico', 'medico_id']) || prev.doctorEspecialista,
+      resumenClinico: firstNonEmpty(item, ['resumen_clinico', 'resumenClinico', 'observaciones']) || prev.resumenClinico,
+      fechaPrimeraConsulta: fechaPrimera || prev.fechaPrimeraConsulta,
+      genero: generoNormalizado || prev.genero,
+    }));
+  };
+
+  const obtenerTriajePorDni = async (dni: string): Promise<unknown | null> => {
+    if (!dni.trim()) return null;
+    const encoded = encodeURIComponent(dni.trim());
+    const targets = [
+      `/api/triaje?dni=${encoded}`,
+        `/api/triaje`,
+      `/api/triaje/dni/${encoded}`,
+      `${getBackendTriajeBase().replace(/\/+$/g, '')}/dni/${encoded}`,
+      `${getBackendTriajeBase().replace(/\/+$/g, '')}/${encoded}`,
+      `${getBackendTriajeBase().replace(/\/+$/g, '')}?dni=${encoded}`,
+      `${getBackendTriajeBase().replace(/\/+$/g, '')}`,
+    ];
+
+    for (const url of targets) {
+      try {
+        const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+        if (!res.ok) continue;
+        const body = await res.json().catch(() => ({}));
+        const item = extractTriajeByDni(body, dni);
+        if (item) return { data: item };
+      } catch {
+        // probar siguiente endpoint
+      }
+    }
+    return null;
+  };
+
   const handleValidar = async () => {
     // Solo validamos el DNI/Documento actual
     const docInput = document.getElementsByName('dni')[0] as HTMLInputElement;
@@ -174,8 +373,16 @@ export default function NuevaHistoriaPage() {
 
     setIsValidando(true);
     setValidacionError('');
+    setAdmisionGuardadaParaDni('');
+    setTriajeGuardadoParaDni('');
     try {
       const dniNormalizado = formData.dni.trim();
+      limpiarCamposTriajeYClinicos();
+      const triajeExistente = await obtenerTriajePorDni(dniNormalizado);
+      const hayTriaje = !!triajeExistente;
+      if (triajeExistente) {
+        aplicarTriajeExistenteEnFormulario(triajeExistente);
+      }
       const docEncoded = encodeURIComponent(formData.dni.trim());
       const admisionUrl =
         formData.tipoDocumento === 'CE'
@@ -203,17 +410,21 @@ export default function NuevaHistoriaPage() {
           nombrePaciente: '',
           apellidoPaterno: '',
           apellidoMaterno: '',
-          genero: '',
-          fechaNacimiento: '',
-          edad: '',
-          telefono: '',
-          email: '',
-          direccion: '',
+          genero: hayTriaje ? prev.genero : '',
+          fechaNacimiento: hayTriaje ? prev.fechaNacimiento : '',
+          edad: hayTriaje ? prev.edad : '',
+          telefono: hayTriaje ? prev.telefono : '',
+          email: hayTriaje ? prev.email : '',
+          direccion: hayTriaje ? prev.direccion : '',
         }));
+        if (!hayTriaje) {
+          limpiarCamposTriajeYClinicos();
+        }
         setSeguimientosExistentes([]);
         setSeguimientoTabActiva(0);
         setHistoriaExistenteId(null);
         setIsAdmisionBloqueada(false);
+        // Aunque exista triaje, el flujo de negocio requiere completar admisión manualmente.
         setActiveTab('admision');
         return;
       }
@@ -322,6 +533,9 @@ export default function NuevaHistoriaPage() {
           email: '',
           direccion: '',
         }));
+        if (!hayTriaje) {
+          limpiarCamposTriajeYClinicos();
+        }
         setSeguimientosExistentes([]);
         setSeguimientoTabActiva(0);
         setHistoriaExistenteId(null);
@@ -342,10 +556,160 @@ export default function NuevaHistoriaPage() {
     }
   };
 
-  const handleIrANuevoSeguimiento = () => {
+  const generoParaBackend = (genero: string) => {
+    if (genero === 'Masculino') return 'M';
+    if (genero === 'Femenino') return 'F';
+    return genero;
+  };
+
+  const construirPayloadAdmision = () => {
+    const doc = formData.dni.trim();
+    const apellidoPaterno = formData.apellidoPaterno.trim();
+    const apellidoMaterno = formData.apellidoMaterno.trim();
+    const edad = Number.parseInt(String(formData.edad).trim(), 10);
+    const fechaAdmisionFinal = formData.fechaAdmision || obtenerFechaPeruHoy();
+
+    return {
+      tipoDocumento: formData.tipoDocumento,
+      tipo_documento: formData.tipoDocumento,
+      dni: formData.tipoDocumento === 'DNI' ? doc : '',
+      ce: formData.tipoDocumento === 'CE' ? doc : '',
+      numero_documento: doc,
+      name: formData.nombrePaciente.trim(),
+      lastname: apellidoPaterno,
+      apellido_paterno: apellidoPaterno,
+      apellido_materno: apellidoMaterno,
+      lastname2: apellidoMaterno,
+      genero: generoParaBackend(formData.genero),
+      gender: formData.genero,
+      birthdate: formData.fechaNacimiento || null,
+      age: Number.isNaN(edad) ? null : edad,
+      phone: formData.telefono.trim(),
+      email: formData.email.trim(),
+      addres: formData.direccion.trim(),
+      address: formData.direccion.trim(),
+      fecha: fechaAdmisionFinal,
+      fecha_admision: fechaAdmisionFinal,
+    };
+  };
+
+  const guardarAdmisionEnBd = async () => {
+    if (isAdmisionBloqueada) return;
+
+    const dniTrim = formData.dni.trim();
+    if (dniTrim && admisionGuardadaParaDni === dniTrim) return;
+
+    const payload = construirPayloadAdmision();
+    let res = await fetch('/api/admision', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.status === 502) {
+      try {
+        res = await fetch(`${getBackendOrigin()}/admision`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        // mantener respuesta del proxy
+      }
+    }
+
+    if (!res.ok && res.status !== 409) {
+      const errJson = await res.json().catch(() => ({}));
+      const msg =
+        typeof errJson?.message === 'string'
+          ? errJson.message
+          : `No se pudo guardar la admisión en BD (código ${res.status}).`;
+      throw new Error(msg);
+    }
+
+    if (dniTrim) setAdmisionGuardadaParaDni(dniTrim);
+  };
+
+  const construirPayloadTriaje = () => {
+    const dni = formData.dni.trim();
+    const textoConFallback = (value: string, fallback = 'No especificado') => {
+      const limpio = value.trim();
+      return limpio || fallback;
+    };
+    return {
+      dni,
+      dni_paciente: dni,
+      dniPaciente: dni,
+      numero_documento: dni,
+      numeroDocumento: dni,
+      documento: dni,
+      codigo_historia: formData.codigo.trim(),
+      // Triaje
+      peso: formData.peso.trim(),
+      talla: formData.talla.trim(),
+      temperatura: formData.temperatura.trim(),
+      imc: formData.imc.trim(),
+      condicion_inmunologica: textoConFallback(formData.condicionInmunologica),
+      condicioninmunologica: textoConFallback(formData.condicionInmunologica),
+      enfermedades_hereditarias: textoConFallback(formData.enfermedadesHereditarias),
+      enfermedadeshereditarias: textoConFallback(formData.enfermedadesHereditarias),
+      medicamentos: textoConFallback(formData.medicamentos),
+      // Datos clínicos
+      diagnostico: textoConFallback(formData.diagnostico),
+      doctor_especialista: textoConFallback(formData.doctorEspecialista, 'Sin asignar'),
+      fecha_primera_consulta: formData.fechaPrimeraConsulta || null,
+      resumen_clinico: textoConFallback(formData.resumenClinico),
+    };
+  };
+
+  const guardarTriajeEnBd = async () => {
+    const dniTrim = formData.dni.trim();
+    if (!dniTrim) return;
+
+    const payload = construirPayloadTriaje();
+    let res = await fetch('/api/triaje', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.status === 502) {
+      try {
+        res = await fetch(getBackendTriajeBase(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        // mantener respuesta del proxy
+      }
+    }
+
+    if (!res.ok && res.status !== 409) {
+      const errJson = await res.json().catch(() => ({}));
+      const msg =
+        typeof errJson?.message === 'string'
+          ? errJson.message
+          : `No se pudo guardar el triaje en BD (código ${res.status}).`;
+      throw new Error(msg);
+    }
+
+    const verificadoEnGet = await obtenerTriajePorDni(dniTrim);
+    if (!verificadoEnGet) {
+      throw new Error('El triaje se envió, pero no aparece en GET por DNI. Verifica la persistencia del backend.');
+    }
+
+    setTriajeGuardadoParaDni(dniTrim);
+  };
+
+  const handleIrANuevoSeguimiento = async () => {
     if (isSaving) return;
 
-    const nombreCompleto = `${formData.nombrePaciente} ${formData.apellidoPaterno} ${formData.apellidoMaterno}`.trim();
+    const nombreCompleto = construirNombreCompletoSinDuplicados(
+      formData.nombrePaciente,
+      formData.apellidoPaterno,
+      formData.apellidoMaterno
+    );
     if (!nombreCompleto || !formData.dni.trim() || !formData.diagnostico.trim() || !formData.doctorEspecialista.trim()) {
       setSaveError('Completa los campos obligatorios: paciente, DNI, diagnóstico y doctor especialista.');
       return;
@@ -369,6 +733,9 @@ export default function NuevaHistoriaPage() {
         : '';
 
     try {
+      await guardarAdmisionEnBd();
+      await guardarTriajeEnBd();
+
       let idDestino = historiaExistenteId;
       if (existentePorDni) {
         updateHistoria(existentePorDni.id, {
@@ -382,8 +749,10 @@ export default function NuevaHistoriaPage() {
           terapeuta: formData.doctorEspecialista || existentePorDni.terapeuta,
           estado: formData.estado,
           ultimaActualizacion: fechaRegistro,
-          motivo: fusionarTextoCampo(existentePorDni.motivo, motivoText),
-          antecedentes: fusionarTextoCampo(existentePorDni.antecedentes, antecedentesText),
+          // Triaje sustituye al previo (no concatenar) para que el PDF
+          // muestre solo la versión actual y no se duplique.
+          motivo: motivoText,
+          antecedentes: antecedentesText,
           resumenClinico,
           genero: formData.genero,
           telefono: formData.telefono,
@@ -408,7 +777,6 @@ export default function NuevaHistoriaPage() {
           diagnostico: formData.diagnostico,
           estado: formData.estado,
           ultimaActualizacion: fechaRegistro,
-          frecuencia: 'Por definir',
           proximaEvaluacion: 'Por definir',
           motivo: motivoText,
           antecedentes: antecedentesText,
@@ -423,85 +791,170 @@ export default function NuevaHistoriaPage() {
       }
 
       if (idDestino != null) {
+        const fechaCita = formData.fechaPrimeraConsulta
+          ? isoToDdMmYyyy(formData.fechaPrimeraConsulta)
+          : fechaHoyPeruStr();
+        const horaCita = horaActualPeruHHmm();
+        const areaClinica = formData.diagnostico.trim() || 'Consulta clínica';
+        const terapeuta = formData.doctorEspecialista.trim() || 'Por asignar';
+        const existeCitaSimilar = citas.some(
+          (c) =>
+            c.dni.trim() === dniTrim &&
+            c.fecha === fechaCita &&
+            c.hora === horaCita &&
+            c.estado !== 'Cancelada'
+        );
+        if (!existeCitaSimilar) {
+          const nextCitaId = (citas.length ? Math.max(...citas.map((c) => c.id)) : 0) + 1;
+          const citaNueva: Cita = {
+            id: nextCitaId,
+            paciente: nombreCompleto,
+            dni: dniTrim,
+            areaClinica,
+            fecha: fechaCita,
+            hora: horaCita,
+            estado: 'Pendiente',
+            terapeuta,
+            notas: `Generada automáticamente desde Historia Clínica ${codigoFinal}.`,
+          };
+          addCita(citaNueva);
+        }
         setHistoriaExistenteId(idDestino);
         router.push(`/dashboard/historias-clinicas/${idDestino}/seguimiento/nuevo`);
       }
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'No se pudo guardar la admisión en BD.');
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleNextToTriaje = () => {
+  const handleNextToTriaje = async () => {
+    if (isSaving) return;
     const form = document.getElementById('historiaForm') as HTMLFormElement;
     if (form && form.reportValidity()) {
+      setSaveError('');
+      setIsSaving(true);
+      try {
+        await guardarAdmisionEnBd();
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'No se pudo guardar la admisión en BD.');
+        setIsSaving(false);
+        return;
+      }
+      setIsSaving(false);
       setActiveTab('triaje');
     }
   };
 
+  const handleGuardarTriajeYContinuar = async () => {
+    if (isSaving) return;
+    const siguienteTab: TabType = isAdmisionBloqueada ? 'seguimientos' : 'clinicos';
+    if (!formData.dni.trim()) {
+      setSaveError('Valida el DNI antes de continuar desde Triaje.');
+      return;
+    }
+    setSaveError('');
+    setIsSaving(true);
+    try {
+      await guardarTriajeEnBd();
+      setActiveTab(siguienteTab);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'No se pudo guardar el triaje en BD.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  /** Datos Clínicos solo se llena la primera vez (médico inicial). Si ya hay
+   *  evoluciones (EV) registradas en BD, queda en solo lectura. */
+  const datosClinicosBloqueados = evaluacionesDistintas > 0;
+
+  const tabButtonClass = (tab: TabType) =>
+    `group relative overflow-hidden px-5 py-3 text-base font-semibold rounded-2xl transition-all duration-300 ease-out ${
+      activeTab === tab
+        ? 'bg-gradient-to-r from-green-600 via-emerald-500 to-teal-500 text-white shadow-lg shadow-green-200 scale-[1.02]'
+        : 'text-gray-600 hover:-translate-y-0.5 hover:bg-green-50 hover:text-green-700'
+    }`;
+
+  const panelClass = 'space-y-6 animate-tab-in';
+  const tabSteps: TabType[] = ['validacion', 'admision', 'triaje', 'clinicos', 'seguimientos'];
+  const activeTabProgress = ((tabSteps.indexOf(activeTab) + 1) / tabSteps.length) * 100;
+  const triajeSoloLectura = isValidando;
+
   return (
-    <div className="space-y-8 max-w-[1280px] mx-auto pb-12 px-2 md:px-4">
+    <div className="relative max-w-[1280px] mx-auto pb-12 px-2 md:px-4">
+      <div aria-hidden className="pointer-events-none absolute -top-8 right-10 h-36 w-36 rounded-full bg-green-200/40 blur-3xl animate-soft-float" />
+      <div aria-hidden className="pointer-events-none absolute top-44 -left-8 h-44 w-44 rounded-full bg-emerald-100/60 blur-3xl animate-soft-float" />
+      <div className="relative space-y-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 rounded-3xl border border-white/70 bg-white/70 px-5 py-4 shadow-lg shadow-emerald-100/50 backdrop-blur">
         <div>
           <Link href="/dashboard/historias-clinicas" className="inline-flex items-center text-base font-semibold text-green-600 hover:text-green-800 mb-2 transition-colors">
             <svg className="w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
             Volver a Historias Clínicas
           </Link>
-          <h1 className="text-3xl md:text-4xl font-extrabold text-gray-800 tracking-tight">Nueva Historia Clínica</h1>
+          <h1 className="bg-gradient-to-r from-gray-900 via-green-800 to-emerald-600 bg-clip-text text-3xl md:text-4xl font-extrabold text-transparent tracking-tight">Nueva Historia Clínica</h1>
         </div>
       </div>
 
       {/* Tabs Navigation */}
-      <div className="flex flex-wrap gap-2 rounded-2xl border border-gray-200 bg-white p-2 shadow-sm">
+      <div className="flex flex-wrap gap-2 rounded-3xl border border-green-100 bg-white/85 p-2 shadow-xl shadow-emerald-100/60 backdrop-blur">
         <button
           onClick={() => setActiveTab('validacion')}
-          className={`px-5 py-3 text-base font-semibold rounded-xl transition-colors ${activeTab === 'validacion' ? 'bg-green-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-50'}`}
+          className={tabButtonClass('validacion')}
         >
-          0. Validación
+          Validación
         </button>
         <button
           onClick={() => setActiveTab('admision')}
-          className={`px-5 py-3 text-base font-semibold rounded-xl transition-colors ${activeTab === 'admision' ? 'bg-green-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-50'}`}
+          className={tabButtonClass('admision')}
         >
-          I. Admisión
+          Admisión
         </button>
         <button
           onClick={() => setActiveTab('triaje')}
-          className={`px-5 py-3 text-base font-semibold rounded-xl transition-colors ${activeTab === 'triaje' ? 'bg-green-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-50'}`}
+          className={tabButtonClass('triaje')}
         >
-          II. Seguimiento-Triaje
+          Triaje
         </button>
         <button
           onClick={() => setActiveTab('clinicos')}
-          className={`px-5 py-3 text-base font-semibold rounded-xl transition-colors ${activeTab === 'clinicos' ? 'bg-green-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-50'}`}
+          className={tabButtonClass('clinicos')}
         >
-          III. Datos Clínicos
+          Datos Clínicos
         </button>
         <button
           onClick={() => setActiveTab('seguimientos')}
-          className={`px-5 py-3 text-base font-semibold rounded-xl transition-colors ${activeTab === 'seguimientos' ? 'bg-green-600 text-white shadow-sm' : 'text-gray-600 hover:bg-gray-50'}`}
+          className={tabButtonClass('seguimientos')}
         >
-          IV. Seguimiento clínico
+          Seguimiento clínico
           {evaluacionesDistintas > 0 ? ` (${evaluacionesDistintas})` : ''}
         </button>
+      </div>
+      <div className="rounded-full bg-white/70 p-1 shadow-inner shadow-green-100">
+        <div
+          className="h-2 rounded-full bg-gradient-to-r from-green-500 via-emerald-400 to-teal-400 transition-all duration-500 ease-out"
+          style={{ width: `${activeTabProgress}%` }}
+        />
       </div>
 
       <form
         id="historiaForm"
         onSubmit={(e) => e.preventDefault()}
-        className="bg-white rounded-3xl border border-gray-100 shadow-lg overflow-hidden [&_label]:text-[15px] [&_label]:font-semibold [&_input]:text-base [&_input]:py-3 [&_input]:px-3 [&_select]:text-base [&_select]:py-3 [&_select]:px-3 [&_textarea]:text-base [&_textarea]:py-3 [&_textarea]:px-3"
+        className="bg-white/95 rounded-3xl border border-green-100 shadow-2xl shadow-emerald-100/60 overflow-hidden backdrop-blur transition-all duration-500 [&_label]:text-[15px] [&_label]:font-semibold [&_input]:text-base [&_input]:py-3 [&_input]:px-3 [&_input]:transition-all [&_input]:duration-200 [&_input:focus]:border-green-500 [&_input:focus]:ring-4 [&_input:focus]:ring-green-100 [&_select]:text-base [&_select]:py-3 [&_select]:px-3 [&_select]:transition-all [&_select]:duration-200 [&_select:focus]:border-green-500 [&_select:focus]:ring-4 [&_select:focus]:ring-green-100 [&_textarea]:text-base [&_textarea]:py-3 [&_textarea]:px-3 [&_textarea]:transition-all [&_textarea]:duration-200 [&_textarea:focus]:border-green-500 [&_textarea:focus]:ring-4 [&_textarea:focus]:ring-green-100"
       >
         <div className="p-7 md:p-10">
 
           {/* TAB 0: VALIDACIÓN */}
           {activeTab === 'validacion' && (
-            <section className="space-y-6 animate-in fade-in duration-300">
-              <h3 className="text-2xl font-bold text-gray-800 border-b pb-3">0. Validación de Paciente</h3>
+            <section className={panelClass}>
+              <h3 className="text-2xl font-bold text-gray-800 border-b pb-3">Validación de Paciente</h3>
               <p className="text-base text-gray-600 mb-4">
                 Si el documento existe en el sistema, pasará a <strong>triaje</strong> para actualizar peso, talla y signos
-                vitales. Complete <strong>datos clínicos</strong> y use <strong>IV. Seguimiento clínico</strong> para revisar
+                vitales. Complete <strong>datos clínicos</strong> y use <strong>Seguimiento clínico</strong> para revisar
                 evaluaciones en BD y <strong>guardar</strong> en el listado (la historia se fusiona por DNI si ya existía).
-                Si el documento no está en admisión, tras validar podrá completar I. Admisión a mano y guardar igualmente en el
+                Si el documento no está en admisión, tras validar podrá completar Admisión a mano y guardar igualmente en el
                 listado; desde ahí podrá abrir <strong>seguimiento clínico / evolución</strong> para nuevas evaluaciones.
               </p>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-lg">
@@ -532,8 +985,8 @@ export default function NuevaHistoriaPage() {
 
           {/* TAB 1: ADMISIÓN */}
           {activeTab === 'admision' && (
-            <section className="space-y-6 animate-in fade-in duration-300">
-              <h3 className="text-2xl font-bold text-gray-800 border-b pb-3">I. Datos del Paciente-Admisión</h3>
+            <section className={panelClass}>
+              <h3 className="text-2xl font-bold text-gray-800 border-b pb-3">Datos del Paciente-Admisión</h3>
               {isAdmisionBloqueada && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                   Datos de admisión validados desde la base de datos. Este bloque se mantiene solo lectura hasta terminar el registro.
@@ -591,14 +1044,50 @@ export default function NuevaHistoriaPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">Dirección</label>
                   <input name="direccion" value={formData.direccion} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
                 </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de Admisión</label>
+                  <div className="flex gap-2">
+                    <input
+                      type="date"
+                      max="9999-12-31"
+                      name="fechaAdmision"
+                      value={formData.fechaAdmision}
+                      onChange={handleChange}
+                      className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFormData((prev) => ({ ...prev, fechaAdmision: obtenerFechaPeruHoy() }))
+                      }
+                      className="shrink-0 rounded-xl border border-green-600 bg-white px-3 py-2 text-sm font-semibold text-green-700 hover:bg-green-50"
+                      title="Usar fecha actual (hora peruana)"
+                    >
+                      Hoy
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    Por defecto se registra con la fecha actual en hora peruana. Puedes elegir otra fecha si lo necesitas.
+                  </p>
+                </div>
               </fieldset>
+              {saveError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  {saveError}
+                </div>
+              )}
               <div className="flex justify-end pt-4">
                 <button
                   type="button"
                   onClick={handleNextToTriaje}
-                  className="bg-green-600 text-white px-7 py-3 rounded-xl text-base font-semibold"
+                  disabled={isSaving}
+                  className="bg-green-600 text-white px-7 py-3 rounded-xl text-base font-semibold disabled:opacity-60 disabled:cursor-wait"
                 >
-                  {isAdmisionBloqueada ? 'Actualizando información' : 'Siguiente: Triaje'}
+                  {isSaving
+                    ? 'Guardando admisión...'
+                    : isAdmisionBloqueada
+                      ? 'Actualizando información'
+                      : 'Siguiente: Triaje'}
                 </button>
               </div>
             </section>
@@ -606,8 +1095,13 @@ export default function NuevaHistoriaPage() {
 
           {/* TAB 2: TRIAJE */}
           {activeTab === 'triaje' && (
-            <section className="space-y-6 animate-in fade-in duration-300">
-              <h3 className="text-2xl font-bold text-gray-800 border-b pb-3">II. Acta de Seguimiento-Triaje</h3>
+            <section className={panelClass}>
+              <h3 className="text-2xl font-bold text-gray-800 border-b pb-3">Acta de Triaje</h3>
+              {isValidando && (
+                <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                  Cargando información por DNI, espere un momento...
+                </div>
+              )}
 
               {/* Vista previa de Admisión (estilo equivalente a Datos Clínicos) */}
               {formData.dni && (
@@ -623,46 +1117,51 @@ export default function NuevaHistoriaPage() {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Peso (kg)</label>
-                  <input name="peso" value={formData.peso} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
+              <fieldset disabled={triajeSoloLectura} className="space-y-6 disabled:opacity-85">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Peso (kg)</label>
+                    <input readOnly={triajeSoloLectura} name="peso" value={formData.peso} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500 read-only:cursor-not-allowed" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Talla (m)</label>
+                    <input readOnly={triajeSoloLectura} name="talla" value={formData.talla} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500 read-only:cursor-not-allowed" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Temp (°C)</label>
+                    <input readOnly={triajeSoloLectura} name="temperatura" value={formData.temperatura} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500 read-only:cursor-not-allowed" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">IMC</label>
+                    <input readOnly={triajeSoloLectura} name="imc" value={formData.imc} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500 read-only:cursor-not-allowed" />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Talla (m)</label>
-                  <input name="talla" value={formData.talla} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
+                <div className="grid grid-cols-1 gap-6">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Condición Inmunológica</label>
+                    <input readOnly={triajeSoloLectura} name="condicionInmunologica" value={formData.condicionInmunologica} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500 read-only:cursor-not-allowed" placeholder="Alergias, vacunas, etc." />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Enfermedades Hereditarias</label>
+                    <input readOnly={triajeSoloLectura} name="enfermedadesHereditarias" value={formData.enfermedadesHereditarias} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500 read-only:cursor-not-allowed" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">Medicamentos Administrados Regularmente</label>
+                    <textarea readOnly={triajeSoloLectura} name="medicamentos" value={formData.medicamentos} onChange={handleChange} rows={2} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500 read-only:cursor-not-allowed" />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Temp (°C)</label>
-                  <input name="temperatura" value={formData.temperatura} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">IMC</label>
-                  <input name="imc" value={formData.imc} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-6">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Condición Inmunológica</label>
-                  <input name="condicionInmunologica" value={formData.condicionInmunologica} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" placeholder="Alergias, vacunas, etc." />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Enfermedades Hereditarias</label>
-                  <input name="enfermedadesHereditarias" value={formData.enfermedadesHereditarias} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Medicamentos Administrados Regularmente</label>
-                  <textarea name="medicamentos" value={formData.medicamentos} onChange={handleChange} rows={2} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
-                </div>
-              </div>
+              </fieldset>
               <div className="flex justify-between pt-4">
                 <button type="button" onClick={() => setActiveTab('admision')} className="text-gray-600 text-sm font-medium">Anterior</button>
                 <button
                   type="button"
-                  onClick={() => setActiveTab(isAdmisionBloqueada ? 'seguimientos' : 'clinicos')}
-                  className="bg-green-600 text-white px-7 py-3 rounded-xl text-base font-semibold"
+                  onClick={handleGuardarTriajeYContinuar}
+                  disabled={isSaving}
+                  className="bg-green-600 text-white px-7 py-3 rounded-xl text-base font-semibold disabled:opacity-60 disabled:cursor-wait"
                 >
-                  {isAdmisionBloqueada ? 'Siguiente: Seguimiento clínico' : 'Siguiente: Datos clínicos'}
+                  {isSaving
+                    ? 'Guardando triaje...'
+                    : (isAdmisionBloqueada ? 'Siguiente: Seguimiento clínico' : 'Siguiente: Datos Clinicos')}
                 </button>
               </div>
             </section>
@@ -670,10 +1169,20 @@ export default function NuevaHistoriaPage() {
 
           {/* TAB 3: DATOS CLÍNICOS (CONSOLIDADO) */}
           {activeTab === 'clinicos' && (
-            <section className="space-y-6 animate-in fade-in duration-300">
+            <section className={panelClass}>
               <div className="flex justify-between items-center border-b pb-2">
-                <h3 className="text-2xl font-bold text-gray-800">III. Datos Clínicos</h3>
+                <h3 className="text-2xl font-bold text-gray-800">Datos Clínicos</h3>
                 <span className="text-xs font-mono font-bold bg-green-100 text-green-700 px-3 py-1 rounded-full">{formData.codigo}</span>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-sm text-emerald-900">
+                Esta es la <strong>primera atención del médico inicial</strong> (medicina interna). Se registra una sola vez:
+                define el diagnóstico primario y luego el paciente pasa al especialista vía <strong>Seguimiento clínico</strong>.
+                {datosClinicosBloqueados && (
+                  <span className="block mt-1">
+                    Ya existen <strong>{evaluacionesDistintas}</strong> evolución(es) en BD para este paciente, por lo que estos datos quedan <strong>bloqueados</strong>.
+                  </span>
+                )}
               </div>
 
               {/* Vista previa de lo que viene de Admisión y Triaje */}
@@ -687,26 +1196,18 @@ export default function NuevaHistoriaPage() {
                 <p className="col-span-2"><span className="font-semibold">Medicación:</span> {formData.medicamentos || 'Ninguno'}</p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <fieldset disabled={datosClinicosBloqueados} className="grid grid-cols-1 md:grid-cols-2 gap-6 disabled:opacity-80">
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-1">Diagnóstico Primario</label>
-                  <input required name="diagnostico" value={formData.diagnostico} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
+                  <input required name="diagnostico" value={formData.diagnostico} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Doctor Especialista</label>
-                  <input required name="doctorEspecialista" value={formData.doctorEspecialista} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Doctor que lo atiende</label>
+                  <input required name="doctorEspecialista" value={formData.doctorEspecialista} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500" />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de Primera Consulta</label>
-                  <input type="date" name="fechaPrimeraConsulta" value={formData.fechaPrimeraConsulta} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
-                </div>
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Estado de Historia Clínica</label>
-                  <select name="estado" value={formData.estado} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50">
-                    <option value="Activa">Activa</option>
-                    <option value="En revisión">En revisión</option>
-                    <option value="Cerrada">Cerrada</option>
-                  </select>
+                  <input type="date" name="fechaPrimeraConsulta" value={formData.fechaPrimeraConsulta} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500" />
                 </div>
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-1">Resumen Clínico</label>
@@ -715,11 +1216,14 @@ export default function NuevaHistoriaPage() {
                     value={formData.resumenClinico}
                     onChange={handleChange}
                     rows={3}
-                    className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50"
-                    placeholder="Resumen corto de datos clínicos para visualizar en la historia."
+                    className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500"
+                    placeholder="Resumen corto en base a la información que brinda el doctor el día de la atención."
                   />
                 </div>
-              </div>
+                <p className="md:col-span-2 text-[12px] text-gray-500">
+                  El <strong>Estado de Historia Clínica</strong> se mantiene <strong>Activa</strong> hasta este punto. Podrás cambiarlo desde la pestaña <strong>Seguimiento Clínico</strong>.
+                </p>
+              </fieldset>
 
               <div className="flex flex-wrap justify-between items-center gap-3 pt-8 border-t">
                 <button type="button" onClick={() => setActiveTab('triaje')} className="text-gray-600 text-sm font-medium">
@@ -743,9 +1247,9 @@ export default function NuevaHistoriaPage() {
 
           {/* TAB 4: SEGUIMIENTOS CLÍNICOS (SOLO VISUALIZACIÓN) */}
           {activeTab === 'seguimientos' && (
-            <section className="space-y-6 animate-in fade-in duration-300">
+            <section className={panelClass}>
               <div className="border-b pb-2">
-                <h3 className="text-2xl font-bold text-gray-800">IV. Seguimiento clínico</h3>
+                <h3 className="text-2xl font-bold text-gray-800">Seguimiento clínico</h3>
                 <p className="text-sm text-gray-600 mt-1">
                   {evaluacionesDistintas > 0 ? (
                     <>
@@ -866,6 +1370,7 @@ export default function NuevaHistoriaPage() {
           )}
         </div>
       </form>
+      </div>
     </div>
   );
 }

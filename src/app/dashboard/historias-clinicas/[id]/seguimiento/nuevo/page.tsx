@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
-import { useAuthStore } from '@/store/useAuthStore';
 import { getBackendEvolucionBase } from '@/lib/backendOrigin';
 import {
   parsearListaEvolucionApi,
@@ -16,6 +15,7 @@ import {
   evolucionItemDesdePostRespuesta,
   type EvolucionApiItem,
 } from '@/lib/evolucionBd';
+import { exportarPdfHistoriaClinica } from '@/lib/historiaClinicaPdf';
 
 type EvolucionItem = EvolucionApiItem;
 
@@ -27,8 +27,9 @@ type RecargarEvolucionesOpciones = {
 export default function NuevoSeguimientoPage({ params }: { params: { id: string } }) {
   const historiaId = parseInt(params.id, 10);
 
-  const { historias } = useHistoriasStore();
-  const currentUser = useAuthStore(state => state.user);
+  const { historias, updateHistoria } = useHistoriasStore();
+  const [pdfStatus, setPdfStatus] = useState<{ tipo: 'ok' | 'pendiente' | 'error' | 'info'; mensaje: string } | null>(null);
+  const [generandoPdf, setGenerandoPdf] = useState<'individual' | 'completo' | null>(null);
 
   const historia = useMemo(
     () => historias.find((h) => h.id === historiaId),
@@ -44,21 +45,21 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
   const [seguimientoSuccess, setSeguimientoSuccess] = useState('');
   const [debugPostInfo, setDebugPostInfo] = useState('');
   const [siguienteIdPost, setSiguienteIdPost] = useState('EV-0001');
-  const [isModoEditarFecha, setIsModoEditarFecha] = useState(false);
-  const [fechaEdicion, setFechaEdicion] = useState('');
-  const [isSavingFecha, setIsSavingFecha] = useState(false);
   const seguimientosBdRef = useRef<EvolucionItem[]>([]);
 
   useEffect(() => {
     seguimientosBdRef.current = seguimientosBd;
   }, [seguimientosBd]);
 
-  // Form State
+  // Form State.
+  // Médico Responsable y Área de Procedencia siempre arrancan en blanco para
+  // que el usuario los escriba manualmente al registrar una nueva evolución
+  // (sin importar el rol ni el usuario logueado).
   const [formData, setFormData] = useState({
     idEvolucion: '',
     fechaHora: '',
-    medico: currentUser ? `${currentUser.name} ${currentUser.lastname}` : '',
-    areaProcedencia: currentUser?.area || '',
+    medico: '',
+    areaProcedencia: '',
     tipoAtencion: 'Consulta',
     subjetivo: '', // Mantenemos la clave interna pero cambiamos el label
     objetivo: '',
@@ -97,14 +98,6 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
     return new Date(date.getTime() - offsetMs).toISOString().slice(0, 16);
   };
 
-  const normalizarNombre = (v: string) =>
-    v
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, ' ');
-
   const colapsarPorCodigoEvolucion = (items: EvolucionItem[]): EvolucionItem[] => {
     const porCodigo = new Map<string, EvolucionItem>();
     for (const it of items) {
@@ -112,8 +105,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
         normalizarCodigoEvolucion(it.id_evolucion) ??
         normalizarCodigoEvolucion(String(it.id ?? '')) ??
         `__sin_codigo__${String(it.id ?? '')}@@${String(it.fecha_hora ?? '')}`;
-      // Regla: el último item de ese código gana (permite que una edición reciente
-      // reemplace fechas anteriores aunque sea una fecha "más antigua").
+      // Regla: el último item de ese código gana para resolver duplicados.
       porCodigo.set(codigo, it);
     }
     return Array.from(porCodigo.values());
@@ -210,8 +202,8 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
         setFormData({
           idEvolucion: sug,
           fechaHora: '',
-          medico: currentUser ? `${currentUser.name} ${currentUser.lastname}` : '',
-          areaProcedencia: currentUser?.area || '',
+          medico: '',
+          areaProcedencia: '',
           tipoAtencion: 'Consulta',
           subjetivo: '',
           objetivo: '',
@@ -227,7 +219,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
     } finally {
       setIsLoadingSeguimiento(false);
     }
-  }, [historia?.dni, historia?.id, historia?.codigo, currentUser, cargarItemEnFormulario]);
+  }, [historia?.dni, cargarItemEnFormulario]);
 
   useEffect(() => {
     if (!historia?.dni) return;
@@ -353,8 +345,8 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
     setFormData({
       idEvolucion: sug,
       fechaHora: '',
-      medico: currentUser ? `${currentUser.name} ${currentUser.lastname}` : '',
-      areaProcedencia: currentUser?.area || '',
+      medico: '',
+      areaProcedencia: '',
       tipoAtencion: 'Consulta',
       subjetivo: '',
       objetivo: '',
@@ -372,177 +364,84 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
     setSeguimientoCargado(true);
     setSeguimientoError('');
     setSeguimientoSuccess('');
-    setIsModoEditarFecha(false);
-    setFechaEdicion('');
     cargarItemEnFormulario(item);
   };
 
-  const seguimientoActivo =
-    seguimientoActivoIndex !== null ? seguimientosBd[seguimientoActivoIndex] : null;
-  const medicoActual = `${currentUser?.name ?? ''} ${currentUser?.lastname ?? ''}`.trim();
-  const medicoSeguimiento = String(
-    seguimientoActivo?.medico_id || seguimientoActivo?.medico || ''
-  ).trim();
-  const esAdmin = ['administracion', 'administrador', 'admin'].includes(
-    normalizarNombre(currentUser?.area || '')
+  /** Cambia el Estado de Historia Clínica desde la pantalla de Seguimiento. */
+  const handleCambiarEstadoHc = useCallback(
+    (nuevoEstado: 'Activa' | 'En revisión' | 'Cerrada') => {
+      if (!historia) return;
+      if (nuevoEstado === historia.estado) return;
+      updateHistoria(historia.id, {
+        estado: nuevoEstado,
+        ultimaActualizacion: new Date().toLocaleDateString('es-PE', { timeZone: 'America/Lima' }),
+      });
+      setPdfStatus({
+        tipo: 'info',
+        mensaje: `Estado de la HC actualizado a "${nuevoEstado}".`,
+      });
+    },
+    [historia, updateHistoria]
   );
-  const puedeEditarFecha =
-    !!seguimientoActivo &&
-    (esAdmin ||
-      (!!medicoActual && normalizarNombre(medicoActual) === normalizarNombre(medicoSeguimiento)));
 
-  const handleIniciarEdicionFecha = () => {
-    if (!seguimientoActivo || !puedeEditarFecha) return;
-    setFechaEdicion(parseFechaLocal(seguimientoActivo.fecha_hora) || formData.fechaHora);
-    setIsModoEditarFecha(true);
-    setSeguimientoError('');
-    setSeguimientoSuccess('');
-  };
-
-  const handleGuardarFechaEditada = async () => {
-    if (!seguimientoActivo || !puedeEditarFecha || !fechaEdicion.trim()) return;
-    setIsSavingFecha(true);
-    setSeguimientoError('');
-    setSeguimientoSuccess('');
-
-    const fecha_hora = fechaHoraParaBackend(fechaEdicion);
-    const idDoc = String(seguimientoActivo.id ?? '').trim();
-    const id_evolucion =
-      normalizarCodigoEvolucion(seguimientoActivo.id_evolucion) ??
-      normalizarCodigoEvolucion(String(seguimientoActivo.id ?? '')) ??
-      '';
-    const id_evolucion_post = idEvolucionParaPost(id_evolucion);
-    const payload = {
-      id: idDoc || undefined,
-      _id: idDoc || undefined,
-      id_evolucion: id_evolucion_post || seguimientoActivo.id_evolucion || '',
-      codigo_historia: seguimientoActivo.codigo_historia || historia?.codigo || '',
-      dni_paciente: seguimientoActivo.dni_paciente || historia?.dni?.trim() || '',
-      fecha_hora,
-      fechaHora: fecha_hora,
-      medico_id: seguimientoActivo.medico_id || seguimientoActivo.medico || '',
-      area_procedencia: seguimientoActivo.area_procedencia || seguimientoActivo.areaProcedencia || '',
-      tipo_atencion: seguimientoActivo.tipo_atencion || seguimientoActivo.tipoAtencion || '',
-      sintomas: seguimientoActivo.sintomas || seguimientoActivo.subjetivo || '',
-      hallazgos: seguimientoActivo.hallazgos || seguimientoActivo.objetivo || '',
-      diagnostico: seguimientoActivo.diagnostico || seguimientoActivo.evaluacion || '',
-      tratamiento: seguimientoActivo.tratamiento || seguimientoActivo.plan || '',
-      observaciones: seguimientoActivo.observaciones || '',
-    };
-
-    const normalizarFechaComparable = (raw: string): string => {
-      const s = String(raw || '').trim();
-      if (!s) return '';
-      // Preferir extracción textual para evitar desfases por zona horaria.
-      const m = s.match(/(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
-      if (m) return `${m[1]}T${m[2]}`;
-      const d = new Date(s);
-      if (Number.isNaN(d.getTime())) return s.slice(0, 16);
-      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-        d.getDate()
-      ).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    };
-
-    const verificarFechaPersistidaEnBd = async (): Promise<boolean> => {
-      const dni = (payload.dni_paciente || '').trim();
-      if (!dni || !id_evolucion) return false;
-      const objetivoNorm = normalizarFechaComparable(fecha_hora);
-      const urls = [
-        `/api/evolucion-clinica/dni/${encodeURIComponent(dni)}`,
-        `${getBackendEvolucionBase().replace(/\/+$/g, '')}/dni/${encodeURIComponent(dni)}`,
-      ];
-      for (const url of urls) {
-        try {
-          const res = await fetch(url, { method: 'GET', cache: 'no-store' });
-          if (!res.ok) continue;
-          const data = await res.json().catch(() => []);
-          const parsed = parsearListaEvolucionApi(data);
-          const coincide = parsed.some((it) => {
-            const ev =
-              normalizarCodigoEvolucion(it.id_evolucion) ??
-              normalizarCodigoEvolucion(String(it.id ?? ''));
-            const fhNorm = normalizarFechaComparable(String(it.fecha_hora ?? '').trim());
-            return ev === id_evolucion && fhNorm === objetivoNorm;
-          });
-          if (coincide) return true;
-        } catch {
-          // probar siguiente URL
-        }
-      }
-      return false;
-    };
-
-    const baseApi = '/api/evolucion-clinica';
-    const baseBackend = getBackendEvolucionBase().replace(/\/+$/g, '');
-    const postCandidates = [baseApi, baseBackend];
-
-    let ok = false;
-    let lastInfo = '';
-    let lastBody: unknown = {};
-    for (const ep of postCandidates) {
-      try {
-        // El backend actual persiste por POST; reusamos id_evolucion para "actualizar".
-        const res = await fetch(ep, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+  /** Genera y descarga (e intenta subir) el PDF de la historia. Si recibe un id, exporta solo esa evolución. */
+  const handleDescargarPdf = useCallback(
+    async (modo: 'individual' | 'completo') => {
+      if (!historia) return;
+      if (modo === 'individual' && (seguimientoActivoIndex === null || !seguimientosBd[seguimientoActivoIndex])) {
+        setPdfStatus({
+          tipo: 'error',
+          mensaje: 'Selecciona una evolución antes de descargar el PDF individual.',
         });
-        const body = await res.json().catch(() => ({}));
-        lastInfo = `POST ${ep} -> ${res.status}`;
-        lastBody = body;
-        if (res.ok) {
-          ok = true;
-          break;
-        }
-      } catch {
-        lastInfo = `POST ${ep} -> network-error`;
+        return;
       }
-    }
-
-    if (!ok) {
-      setDebugPostInfo(
-        `Edición fecha -> ${lastInfo}\nPayload: ${JSON.stringify(payload, null, 2)}\nRespuesta: ${JSON.stringify(lastBody, null, 2)}`
-      );
-      setSeguimientoError('No se pudo actualizar la fecha del seguimiento en el servidor.');
-      setIsSavingFecha(false);
-      return;
-    }
-
-    const fechaRespuestaNorm = normalizarFechaComparable(
-      String((lastBody as Record<string, unknown>)?.fecha_hora ?? (lastBody as Record<string, unknown>)?.fechaHora ?? '')
-    );
-    const fechaObjetivoNorm = normalizarFechaComparable(fecha_hora);
-    const persistido = (fechaRespuestaNorm !== '' && fechaRespuestaNorm === fechaObjetivoNorm)
-      || await verificarFechaPersistidaEnBd();
-    if (!persistido) {
-      setDebugPostInfo(
-        `${lastInfo}\nPayload: ${JSON.stringify(payload, null, 2)}\nRespuesta: ${JSON.stringify(lastBody, null, 2)}\n\nVerificación: la BD no devolvió la fecha editada para ${id_evolucion}.`
-      );
-      setSeguimientoError(
-        'La API respondió, pero la fecha no quedó persistida en la BD. Se necesita endpoint de actualización real en backend.'
-      );
-      await cargarEvolucionesDesdeBd(undefined, { seleccionarIdEvolucion: id_evolucion });
-      setIsSavingFecha(false);
-      return;
-    }
-
-    setFormData((prev) => ({ ...prev, fechaHora: fechaEdicion }));
-    setSeguimientosBd((prev) => {
-      const updated = prev.map((it, idx) => (idx === seguimientoActivoIndex ? { ...it, fecha_hora } : it));
-      return renumerarEvolucionesCorrelativoUi(colapsarPorCodigoEvolucion(updated));
-    });
-    setSeguimientoSuccess('Fecha actualizada correctamente en BD.');
-    setIsModoEditarFecha(false);
-    await cargarEvolucionesDesdeBd(
-      {
-        ...seguimientoActivo,
-        id_evolucion: id_evolucion || seguimientoActivo.id_evolucion,
-        fecha_hora,
-      },
-      { seleccionarIdEvolucion: id_evolucion }
-    );
-    setIsSavingFecha(false);
-  };
+      try {
+        setGenerandoPdf(modo);
+        setPdfStatus({ tipo: 'info', mensaje: 'Generando PDF...' });
+        const idEv =
+          modo === 'individual' && seguimientoActivoIndex !== null
+            ? normalizarCodigoEvolucion(seguimientosBd[seguimientoActivoIndex]?.id_evolucion) ||
+              normalizarCodigoEvolucion(String(seguimientosBd[seguimientoActivoIndex]?.id ?? ''))
+            : null;
+        const resultado = await exportarPdfHistoriaClinica({
+          historia,
+          evoluciones: seguimientosBd,
+          soloEvolucionId: idEv ?? null,
+        });
+        if (resultado.uploadStatus === 'ok') {
+          setPdfStatus({
+            tipo: 'ok',
+            mensaje: `PDF "${resultado.filename}" descargado y guardado en BD.`,
+          });
+        } else if (resultado.uploadStatus === 'pendiente') {
+          setPdfStatus({
+            tipo: 'pendiente',
+            mensaje:
+              resultado.uploadMensaje ??
+              `PDF "${resultado.filename}" descargado. (Backend de PDF aún no disponible).`,
+          });
+        } else {
+          setPdfStatus({
+            tipo: 'error',
+            mensaje:
+              resultado.uploadMensaje ??
+              `PDF "${resultado.filename}" descargado, pero falló la subida al backend.`,
+          });
+        }
+      } catch (err) {
+        setPdfStatus({
+          tipo: 'error',
+          mensaje:
+            err instanceof Error
+              ? `Error generando el PDF: ${err.message}`
+              : 'Error generando el PDF.',
+        });
+      } finally {
+        setGenerandoPdf(null);
+      }
+    },
+    [historia, seguimientoActivoIndex, seguimientosBd]
+  );
 
   if (!historia) {
     return (
@@ -575,7 +474,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
 
         {/* I. DATOS DEL PACIENTE (INFO BOX) */}
         <div className="bg-gradient-to-r from-emerald-50 to-green-50 px-6 py-5 border-b border-green-100/50">
-          <h3 className="text-xs font-bold text-green-900 uppercase tracking-widest mb-4">I. Información de Referencia</h3>
+          <h3 className="text-xs font-bold text-green-900 uppercase tracking-widest mb-4">Información de Referencia</h3>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-green-800 uppercase tracking-wider mb-1">Código de Historia</label>
@@ -726,50 +625,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
                   <div className="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-4 space-y-3">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide">Resumen del seguimiento (BD)</p>
-                      {puedeEditarFecha && !isModoNuevoSeguimiento && (
-                        <button
-                          type="button"
-                          onClick={handleIniciarEdicionFecha}
-                          className="rounded-lg border border-blue-600 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
-                        >
-                          Editar fecha
-                        </button>
-                      )}
                     </div>
-                    {!puedeEditarFecha && !!seguimientoActivo && !isModoNuevoSeguimiento && (
-                      <p className="text-xs text-amber-700">
-                        Solo el médico creador o un administrador puede editar la fecha.
-                      </p>
-                    )}
-                    {isModoEditarFecha && puedeEditarFecha && (
-                      <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
-                        <label className="block text-xs font-semibold text-blue-900 mb-1">Nueva fecha y hora</label>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="datetime-local"
-                            value={fechaEdicion}
-                            onChange={(e) => setFechaEdicion(e.target.value)}
-                            className="text-sm rounded-lg border-gray-300 py-2 px-3"
-                          />
-                          <button
-                            type="button"
-                            onClick={handleGuardarFechaEditada}
-                            disabled={isSavingFecha || !fechaEdicion.trim()}
-                            className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
-                          >
-                            {isSavingFecha ? 'Guardando...' : 'Guardar fecha'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setIsModoEditarFecha(false)}
-                            disabled={isSavingFecha}
-                            className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100"
-                          >
-                            Cancelar
-                          </button>
-                        </div>
-                      </div>
-                    )}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-gray-700">
                       <p>
                         <span className="font-semibold">Código:</span>{' '}
@@ -805,6 +661,86 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
             )}
           </section>
 
+          {/* SECCIÓN: ESTADO DE LA HC + EXPORTAR PDF */}
+          <section className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-4 space-y-4">
+            <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-800">Estado de la Historia Clínica</h3>
+                <p className="text-xs text-gray-600 mt-0.5">
+                  Se mantiene <strong>Activa</strong> hasta Datos Clínicos. Aquí puedes cambiarlo según el avance del paciente con el especialista.
+                </p>
+              </div>
+              <div className="inline-flex rounded-xl border border-emerald-200 bg-white shadow-sm overflow-hidden">
+                {(['Activa', 'En revisión', 'Cerrada'] as const).map((opt) => {
+                  const activo = historia.estado === opt;
+                  return (
+                    <button
+                      type="button"
+                      key={opt}
+                      onClick={() => handleCambiarEstadoHc(opt)}
+                      className={`px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        activo
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-white text-emerald-700 hover:bg-emerald-50'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="border-t border-emerald-100 pt-4">
+              <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-800">Reporte PDF de la historia</h3>
+                  <p className="text-xs text-gray-600 mt-0.5">
+                    El PDF resume <strong>Admisión</strong>, <strong>Triaje</strong>, <strong>Datos Clínicos</strong> y todas las evoluciones registradas. Cada vez que se genera, se sube al backend y reemplaza la versión anterior.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleDescargarPdf('individual')}
+                    disabled={
+                      !!generandoPdf ||
+                      seguimientoActivoIndex === null ||
+                      isModoNuevoSeguimiento ||
+                      seguimientosBd.length === 0
+                    }
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-white px-4 py-2 text-xs font-bold text-emerald-700 shadow-sm transition-colors hover:bg-emerald-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {generandoPdf === 'individual' ? 'Generando...' : 'Descargar PDF de esta evolución'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDescargarPdf('completo')}
+                    disabled={!!generandoPdf || seguimientosBd.length === 0}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {generandoPdf === 'completo' ? 'Generando...' : 'Descargar PDF completo'}
+                  </button>
+                </div>
+              </div>
+              {pdfStatus && (
+                <div
+                  className={`mt-3 rounded-lg px-3 py-2 text-xs ${
+                    pdfStatus.tipo === 'ok'
+                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                      : pdfStatus.tipo === 'pendiente'
+                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                        : pdfStatus.tipo === 'error'
+                          ? 'bg-red-50 text-red-700 border border-red-200'
+                          : 'bg-blue-50 text-blue-700 border border-blue-200'
+                  }`}
+                >
+                  {pdfStatus.mensaje}
+                </div>
+              )}
+            </div>
+          </section>
+
           {seguimientoCargado && !isModoNuevoSeguimiento && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
               Estás viendo una evolución ya registrada: los campos del formulario están bloqueados con la misma información. Para cargar una EV nueva, pulsa <strong>Agregar seguimiento</strong> arriba.
@@ -819,7 +755,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
 
           {/* SECCIÓN: DATOS DE LA ATENCIÓN */}
           <section>
-            <h3 className="text-sm font-semibold text-gray-800 border-b pb-2 mb-4">II. Detalles de la Atención</h3>
+            <h3 className="text-sm font-semibold text-gray-800 border-b pb-2 mb-4">Detalles de la Atención</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
 
               <div className="col-span-1 md:col-span-1">
@@ -854,7 +790,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
 
           {/* SECCIÓN: REPORTE DE EVOLUCIÓN (Términos Amigables) */}
           <section>
-            <h3 className="text-sm font-semibold text-gray-800 border-b pb-2 mb-4">III. Seguimiento Clínico</h3>
+            <h3 className="text-sm font-semibold text-gray-800 border-b pb-2 mb-4">Seguimiento Clínico</h3>
             <div className="space-y-5">
 
               <div>
@@ -882,7 +818,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
 
           {/* SECCIÓN: NOTAS */}
           <section>
-            <h3 className="text-sm font-semibold text-gray-800 border-b pb-2 mb-4">IV. Observaciones Adicionales</h3>
+            <h3 className="text-sm font-semibold text-gray-800 border-b pb-2 mb-4">Observaciones Adicionales</h3>
             <textarea disabled={seguimientoCargado && !isModoNuevoSeguimiento} name="observaciones" value={formData.observaciones} onChange={handleChange} rows={2} className="w-full text-sm rounded-xl border-gray-200 py-2.5 px-3 focus:ring-green-500 focus:border-green-500 bg-gray-50/50 disabled:bg-gray-100 disabled:text-gray-500" placeholder="(Opcional) Comentarios extras sobre la visita..."></textarea>
           </section>
 

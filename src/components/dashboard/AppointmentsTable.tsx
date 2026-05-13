@@ -7,7 +7,7 @@ export const AppointmentsTable = () => {
           <tr>
             <th className="p-3 text-left">Hora</th>
             <th>Paciente</th>
-            <th>Terapia</th>
+            <th>Área clínica</th>
             <th>Estado</th>
           </tr>
         </thead>

@@ -1,6 +1,6 @@
 // app/(dashboard)/layout.tsx
 
-import { Sidebar, TopBar } from '@/components';
+import { Sidebar, TopBar, PageTransition } from '@/components';
 
 export default function DashboardLayout({
   children,
@@ -20,9 +20,9 @@ export default function DashboardLayout({
         <TopBar />
 
         {/* CONTENT */}
-        <main className="min-h-0 flex-1 overflow-y-auto p-6 md:p-9 lg:p-10">
+        <main className="min-h-0 flex-1 overflow-y-auto p-6 md:p-9 lg:p-10 scroll-smooth">
           <div className="mx-auto w-full max-w-[1440px]">
-            {children}
+            <PageTransition>{children}</PageTransition>
           </div>
         </main>
 

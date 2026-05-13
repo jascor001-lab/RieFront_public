@@ -14,7 +14,6 @@ export type HistoriaClinica = {
   diagnostico: string;
   estado: 'Activa' | 'Cerrada' | 'En revisión';
   ultimaActualizacion: string;
-  frecuencia: string;
   proximaEvaluacion: string;
   motivo: string;
   antecedentes: string;
@@ -56,7 +55,7 @@ const initialHistorias: HistoriaClinica[] = [
     id: 1, codigo: 'HC-2026-0001', paciente: 'Luciana Díaz García', edad: 8, tipoDocumento: 'DNI', dni: '65325466',
     fechaIngreso: '10/05/2026', terapeuta: 'Andrea Molinelli', distrito: 'La Molina',
     diagnostico: 'Trastorno del lenguaje expresivo',
-    estado: 'Activa', ultimaActualizacion: '22/04/2026', frecuencia: '2 sesiones/semana',
+    estado: 'Activa', ultimaActualizacion: '22/04/2026',
     proximaEvaluacion: '15/06/2026',
     motivo: 'Dificultades en la expresión verbal y comprensión de instrucciones complejas. Referida por el colegio.',
     antecedentes: 'Parto a término sin complicaciones. Desarrollo motor normal. Retraso en inicio del habla (primeras palabras a los 24 meses). Sin antecedentes familiares relevantes.',
@@ -67,7 +66,7 @@ const initialHistorias: HistoriaClinica[] = [
     id: 2, codigo: 'HC-2026-0002', paciente: 'Carlos Mendoza Ruiz', edad: 6, tipoDocumento: 'DNI', dni: '71234567',
     fechaIngreso: '15/03/2026', terapeuta: 'María Fernanda', distrito: 'Miraflores',
     diagnostico: 'Trastorno por Déficit de Atención e Hiperactividad (TDAH)',
-    estado: 'Activa', ultimaActualizacion: '23/04/2026', frecuencia: '1 sesión/semana',
+    estado: 'Activa', ultimaActualizacion: '23/04/2026',
     proximaEvaluacion: '01/07/2026',
     motivo: 'Dificultades de atención en el aula, conducta impulsiva y dificultad para seguir instrucciones. Referido por neuropediatra.',
     antecedentes: 'Embarazo controlado. Parto por cesárea. Desarrollo motor dentro de lo esperado. Padre con diagnóstico de TDAH en la infancia.',
@@ -78,7 +77,7 @@ const initialHistorias: HistoriaClinica[] = [
     id: 3, codigo: 'HC-2026-0003', paciente: 'Ana Torres Vega', edad: 5, tipoDocumento: 'DNI', dni: '72345678',
     fechaIngreso: '01/02/2026', terapeuta: 'Patricia Sánchez', distrito: 'San Borja',
     diagnostico: 'Trastorno del procesamiento sensorial',
-    estado: 'Activa', ultimaActualizacion: '20/04/2026', frecuencia: '2 sesiones/semana',
+    estado: 'Activa', ultimaActualizacion: '20/04/2026',
     proximaEvaluacion: '20/05/2026',
     motivo: 'Hipersensibilidad táctil y auditiva. Dificultad para participar en actividades grupales. Rechaza ciertas texturas de alimentos.',
     antecedentes: 'Sin complicaciones perinatales. Alergias alimentarias (gluten). Madre con sensibilidad sensorial.',
@@ -89,7 +88,7 @@ const initialHistorias: HistoriaClinica[] = [
     id: 4, codigo: 'HC-2026-0004', paciente: 'Diego Ramírez Luna', edad: 10, tipoDocumento: 'DNI', dni: '60123456',
     fechaIngreso: '05/01/2025', terapeuta: 'Andrea Molinelli', distrito: 'Surco',
     diagnostico: 'Dislexia',
-    estado: 'Activa', ultimaActualizacion: '24/04/2026', frecuencia: '2 sesiones/semana',
+    estado: 'Activa', ultimaActualizacion: '24/04/2026',
     proximaEvaluacion: '10/06/2026',
     motivo: 'Dificultades en lectura y escritura. Confusión de letras y omisión de palabras al leer. Rendimiento escolar por debajo de lo esperado.',
     antecedentes: 'Desarrollo general normal. Tío materno con dificultades similares. Evaluación neuropsicológica confirma dislexia.',
@@ -100,7 +99,7 @@ const initialHistorias: HistoriaClinica[] = [
     id: 5, codigo: 'HC-2026-0005', paciente: 'Valentina Flores Díaz', edad: 7, tipoDocumento: 'DNI', dni: '70987654',
     fechaIngreso: '20/11/2025', terapeuta: 'María Fernanda', distrito: 'San Isidro',
     diagnostico: 'Ansiedad infantil',
-    estado: 'En revisión', ultimaActualizacion: '21/04/2026', frecuencia: '1 sesión/semana',
+    estado: 'En revisión', ultimaActualizacion: '21/04/2026',
     proximaEvaluacion: '30/04/2026',
     motivo: 'Temores excesivos para su edad, dificultad para dormir sola, llanto frecuente al separarse de los padres.',
     antecedentes: 'Padres divorciados (separación hace 1 año). Madre con antecedente de ansiedad generalizada. Cambio de colegio reciente.',
@@ -111,7 +110,7 @@ const initialHistorias: HistoriaClinica[] = [
     id: 6, codigo: 'HC-2026-0006', paciente: 'Isabella López Cruz', edad: 9, tipoDocumento: 'DNI', dni: '64567890',
     fechaIngreso: '10/06/2024', terapeuta: 'Andrea Molinelli', distrito: 'La Molina',
     diagnostico: 'Trastorno de articulación del habla',
-    estado: 'Cerrada', ultimaActualizacion: '01/03/2026', frecuencia: '-',
+    estado: 'Cerrada', ultimaActualizacion: '01/03/2026',
     proximaEvaluacion: '-',
     motivo: 'Dificultades en la pronunciación de fonemas /r/, /rr/, /s/ y grupos consonánticos.',
     antecedentes: 'Otitis media recurrente en primera infancia. Uso de tubitos de ventilación a los 2 años. Sin otros antecedentes relevantes.',
