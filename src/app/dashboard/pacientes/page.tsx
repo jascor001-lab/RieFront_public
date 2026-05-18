@@ -86,6 +86,12 @@ function mapEstado(estadoHc: HistoriaClinica['estado']): Paciente['estado'] {
 function splitNombreCompleto(nombre: string): { nombres: string; apellidos: string } {
   const parts = nombre.trim().split(/\s+/).filter(Boolean);
   if (parts.length <= 1) return { nombres: parts[0] || 'Paciente', apellidos: '' };
+  if (parts.length === 2) {
+    return {
+      nombres: parts[0],
+      apellidos: parts[1],
+    };
+  }
   return {
     nombres: parts.slice(0, -2).join(' ') || parts[0],
     apellidos: parts.slice(-2).join(' '),
@@ -136,6 +142,11 @@ function sesionesPorHistoria(idHistoria: number, seguimientos: SeguimientoClinic
   return seguimientos.filter((s) => s.historiaId === idHistoria).length;
 }
 
+function fechaSeguimientoMs(raw: string): number {
+  const t = new Date(String(raw || '').replace(' ', 'T')).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
 export default function PacientesPage() {
   const [buscar, setBuscar] = useState('');
   const [filtroEstado, setFiltroEstado] = useState<string>('Todos');
@@ -182,6 +193,20 @@ export default function PacientesPage() {
   }, [historias.length]);
 
   const pacientesData = useMemo<Paciente[]>(() => {
+    const historiaById = new Map<number, HistoriaClinica>();
+    historias.forEach((h) => historiaById.set(h.id, h));
+
+    const ultimoSeguimientoByDni = new Map<string, SeguimientoClinico>();
+    for (const seg of seguimientos) {
+      const historiaSeg = historiaById.get(seg.historiaId);
+      const dniSeg = normalizarDni(historiaSeg?.dni);
+      if (!dniSeg) continue;
+      const prev = ultimoSeguimientoByDni.get(dniSeg);
+      if (!prev || fechaSeguimientoMs(seg.fechaHora) >= fechaSeguimientoMs(prev.fechaHora)) {
+        ultimoSeguimientoByDni.set(dniSeg, seg);
+      }
+    }
+
     const dnis = new Set<string>([
       ...Object.keys(admisionByDni),
       ...historias.map((h) => normalizarDni(h.dni)).filter(Boolean),
@@ -199,6 +224,11 @@ export default function PacientesPage() {
       const resumenCitas = obtenerCitasPacientePorDni(dniNorm, citas);
       const edadAdm = Number.parseInt(String(adm?.age ?? ''), 10);
       const idFallback = Number.parseInt(dniNorm.slice(-8), 10) || idx + 1;
+      const ultSeg = ultimoSeguimientoByDni.get(dniNorm);
+      const diagnosticoDesdeSeg = String(ultSeg?.evaluacion ?? '').trim();
+      const diagnosticoDesdeHistoria = String(historia?.diagnostico ?? '').trim();
+      const terapeutaDesdeSeg = String(ultSeg?.medico ?? '').trim();
+      const terapeutaDesdeHistoria = String(historia?.terapeuta ?? '').trim();
       return {
         id: historia?.id ?? idFallback,
         historiaId: historia?.id,
@@ -210,8 +240,8 @@ export default function PacientesPage() {
         telefono: String(adm?.phone ?? '').trim() || historia?.telefono || '-',
         email: String(adm?.email ?? '').trim() || historia?.email || '-',
         distrito: String(adm?.addres ?? adm?.address ?? '').trim() || historia?.distrito || '-',
-        diagnostico: historia?.diagnostico || '-',
-        terapeuta: historia?.terapeuta || '-',
+        diagnostico: diagnosticoDesdeSeg || diagnosticoDesdeHistoria || '-',
+        terapeuta: terapeutaDesdeSeg || terapeutaDesdeHistoria || '-',
         estado: historia ? mapEstado(historia.estado) : 'Activo',
         ultimaCita: resumenCitas.ultimaCita,
         proximaCita: resumenCitas.proximaCita,
@@ -226,7 +256,7 @@ export default function PacientesPage() {
       const matchEstado = filtroEstado === 'Todos' || p.estado === filtroEstado;
       return matchBuscar && matchEstado;
     });
-    return [...filtrados].sort((a, b) => b.id - a.id).slice(0, 6);
+    return [...filtrados].sort((a, b) => b.id - a.id);
   }, [buscar, filtroEstado, pacientesData]);
 
   useEffect(() => {
@@ -314,8 +344,8 @@ export default function PacientesPage() {
                 {pacientesFiltrados.map((p) => (
                   <tr
                     key={p.id}
-                    className={`border-t border-gray-50 hover:bg-green-50/30 transition-colors cursor-pointer ${
-                      selectedPaciente?.id === p.id ? 'bg-green-50/50' : ''
+                    className={`border-t border-gray-50 hover:bg-green-50/30 cursor-pointer transition-colors duration-150 ease-out active:bg-green-50/50 ${
+                      selectedPaciente?.id === p.id ? 'bg-green-50/50 ring-1 ring-inset ring-green-200/60' : ''
                     }`}
                     onClick={() => setSelectedPaciente(p)}
                   >
@@ -345,10 +375,10 @@ export default function PacientesPage() {
           </div>
         </div>
 
-        <div className="space-y-4">
+        <div className="space-y-4 lg:sticky lg:top-4 lg:self-start lg:max-h-[min(100dvh-5rem,56rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-0.5 [scrollbar-gutter:stable]">
           {selectedPaciente ? (
-            <>
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+            <div key={selectedPaciente.dni} className="dashboard-panel-enter space-y-4">
+              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 transition-shadow duration-200 hover:shadow-md">
                 <div className="text-center mb-5">
                   <div className="w-16 h-16 rounded-full bg-gradient-to-br from-green-400 to-green-600 flex items-center justify-center text-xl font-bold text-white mx-auto shadow-lg">
                     {(selectedPaciente.nombres[0] || 'P')}{(selectedPaciente.apellidos[0] || '')}
@@ -377,29 +407,18 @@ export default function PacientesPage() {
                   ))}
                 </div>
 
-                <div className="flex gap-2 mt-5">
-                  {selectedPaciente.historiaId ? (
-                    <Link
-                      href={`/dashboard/pacientes/${selectedPaciente.historiaId}/historia-clinica`}
-                      className="flex-1 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors text-center"
-                    >
-                      Ver historial
-                    </Link>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled
-                      title="Sin historia clínica local asociada"
-                      className="flex-1 px-4 py-2 bg-gray-100 text-gray-400 rounded-xl text-sm font-medium cursor-not-allowed"
-                    >
-                      Ver historial
-                    </button>
-                  )}
+                <div className="flex flex-wrap gap-2 mt-5">
+                  <Link
+                    href={`/dashboard/pacientes/${selectedPaciente.dni}/historia-clinica`}
+                    className="min-w-[8rem] flex-1 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors duration-200 text-center"
+                  >
+                    Ver historial
+                  </Link>
                   {esAdministrador ? (
                     selectedPaciente.historiaId ? (
                       <Link
                         href={`/dashboard/historias-clinicas/editar/${selectedPaciente.historiaId}`}
-                        className="flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors text-center"
+                        className="min-w-[8rem] flex-1 px-4 py-2 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors duration-200 text-center"
                       >
                         Editar
                       </Link>
@@ -434,7 +453,7 @@ export default function PacientesPage() {
                 )}
               </div>
 
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 transition-shadow duration-200 hover:shadow-md">
                 <h3 className="font-semibold text-gray-700 text-sm mb-3">Últimas citas</h3>
                 <div className="space-y-2">
                   <div className="flex justify-between text-sm p-2 rounded-lg bg-gray-50">
@@ -447,7 +466,7 @@ export default function PacientesPage() {
                   </div>
                 </div>
               </div>
-            </>
+            </div>
           ) : (
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-8 text-center">
               <div className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-full bg-green-50 text-green-700">

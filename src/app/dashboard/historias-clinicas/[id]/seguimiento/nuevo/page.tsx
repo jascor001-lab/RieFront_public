@@ -258,6 +258,14 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
       setSeguimientoSuccess('');
       return;
     }
+    const fechaBruta = fechaHoraParaBackend(formData.fechaHora);
+    const yearMatch = fechaBruta.match(/^(\d{4})-/);
+    const year = yearMatch ? Number(yearMatch[1]) : NaN;
+    if (!Number.isFinite(year) || year < 2000 || year > 2100) {
+      setSeguimientoError('La fecha de la evolución no es válida. Verifica el año (ej. 2026).');
+      setSeguimientoSuccess('');
+      return;
+    }
 
     setIsSaving(true);
     setSeguimientoError('');
@@ -268,7 +276,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
       codigo_historia: historia.codigo,
       dni_paciente: historia.dni?.trim() || '',
       id_evolucion: idEvPost,
-      fecha_hora: fechaHoraParaBackend(formData.fechaHora),
+      fecha_hora: fechaBruta,
       medico_id: formData.medico.trim(),
       area_procedencia: formData.areaProcedencia.trim(),
       tipo_atencion: formData.tipoAtencion.trim(),

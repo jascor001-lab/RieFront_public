@@ -38,6 +38,45 @@ const extractFirstByDni = (payload: unknown, dni: string): Record<string, unknow
   return null;
 };
 
+const toNumberOrNull = (value: unknown): number | null => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed.replace(',', '.'));
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+const toIntegerOrNull = (value: unknown): number | null => {
+  const numeric = toNumberOrNull(value);
+  if (numeric == null) return null;
+  return Math.round(numeric);
+};
+
+const toTextOrNull = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed || null;
+};
+
+const sanitizeTriajePayload = (raw: unknown) => {
+  const body = raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : {};
+  return {
+    dni: toIntegerOrNull(body.dni),
+    peso: toNumberOrNull(body.peso),
+    talla: toIntegerOrNull(body.talla),
+    temperatura: toIntegerOrNull(body.temperatura),
+    imc: toIntegerOrNull(body.imc),
+    condicioninmunologica: toTextOrNull(body.condicioninmunologica),
+    enfermedadeshereditarias: toTextOrNull(body.enfermedadeshereditarias),
+    medicamentos: toTextOrNull(body.medicamentos),
+  };
+};
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const dni = searchParams.get('dni')?.trim() || '';
@@ -97,6 +136,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ message: 'JSON inválido' }, { status: 400 });
   }
 
+  const sanitizedBody = sanitizeTriajePayload(body);
   const baseUrl = getBackendTriajeBase().replace(/\/+$/g, '');
   const targets = [baseUrl, `${baseUrl}/`];
   let lastStatus = 502;
@@ -107,7 +147,7 @@ export async function POST(req: Request) {
       const backendResponse = await fetch(target, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(sanitizedBody),
         cache: 'no-store',
       });
 

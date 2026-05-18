@@ -55,16 +55,16 @@ function generarCitasDemo(): Cita[] {
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
   };
   return [
-    { id: 1, paciente: 'Luciana Díaz García', dni: '65325466', areaClinica: 'Lenguaje', fecha: toStr(0), hora: '08:00', estado: 'Confirmada', terapeuta: 'Andrea Molinelli', notas: 'Sesión de seguimiento semanal' },
-    { id: 2, paciente: 'Carlos Mendoza Ruiz', dni: '71234567', areaClinica: 'Psicología Infantil', fecha: toStr(0), hora: '09:00', estado: 'Confirmada', terapeuta: 'María Fernanda', notas: 'Primera evaluación' },
-    { id: 3, paciente: 'Ana Torres Vega', dni: '72345678', areaClinica: 'Área Ocupacional', fecha: toStr(0), hora: '10:00', estado: 'Pendiente', terapeuta: 'Patricia Sánchez', notas: 'Evaluación inicial de motricidad fina' },
-    { id: 4, paciente: 'Diego Ramírez Luna', dni: '60123456', areaClinica: 'Lenguaje', fecha: toStr(0), hora: '11:00', estado: 'Completada', terapeuta: 'Andrea Molinelli', notas: 'Sesión de articulación' },
-    { id: 5, paciente: 'Valentina Flores Díaz', dni: '70987654', areaClinica: 'Psicología', fecha: toStr(1), hora: '08:30', estado: 'Confirmada', terapeuta: 'María Fernanda', notas: 'Seguimiento de conducta' },
-    { id: 6, paciente: 'Mateo García Pérez', dni: '73456789', areaClinica: 'Área Sensorial', fecha: toStr(2), hora: '09:30', estado: 'Pendiente', terapeuta: 'Patricia Sánchez', notas: 'Integración sensorial' },
-    { id: 7, paciente: 'Isabella López Cruz', dni: '64567890', areaClinica: 'Lenguaje', fecha: toStr(3), hora: '10:30', estado: 'Confirmada', terapeuta: 'Andrea Molinelli', notas: 'Articulación' },
-    { id: 8, paciente: 'Santiago Quispe Rojas', dni: '74567890', areaClinica: 'Psicología Infantil', fecha: toStr(5), hora: '08:00', estado: 'Pendiente', terapeuta: 'María Fernanda', notas: 'Evaluación de conducta adaptativa' },
-    { id: 9, paciente: 'Luciana Díaz García', dni: '65325466', areaClinica: 'Lenguaje', fecha: toStr(7), hora: '08:00', estado: 'Confirmada', terapeuta: 'Andrea Molinelli', notas: 'Sesión semanal' },
-    { id: 10, paciente: 'Ana Torres Vega', dni: '72345678', areaClinica: 'Área Ocupacional', fecha: toStr(-1), hora: '10:00', estado: 'Completada', terapeuta: 'Patricia Sánchez', notas: 'Sesión previa' },
+    { id: 1, paciente: 'Luciana Díaz García', dni: '65325466', areaClinica: 'Neurología', fecha: toStr(0), hora: '08:00', estado: 'Confirmada', terapeuta: 'Andrea Molinelli', notas: 'Control clínico semanal' },
+    { id: 2, paciente: 'Carlos Mendoza Ruiz', dni: '71234567', areaClinica: 'Medicina Interna', fecha: toStr(0), hora: '09:00', estado: 'Confirmada', terapeuta: 'María Fernanda', notas: 'Evaluación inicial clínica' },
+    { id: 3, paciente: 'Ana Torres Vega', dni: '72345678', areaClinica: 'Pediatría', fecha: toStr(0), hora: '10:00', estado: 'Pendiente', terapeuta: 'Patricia Sánchez', notas: 'Evaluación integral inicial' },
+    { id: 4, paciente: 'Diego Ramírez Luna', dni: '60123456', areaClinica: 'Psiquiatría', fecha: toStr(0), hora: '11:00', estado: 'Completada', terapeuta: 'Andrea Molinelli', notas: 'Control de evolución clínica' },
+    { id: 5, paciente: 'Valentina Flores Díaz', dni: '70987654', areaClinica: 'Cardiología', fecha: toStr(1), hora: '08:30', estado: 'Confirmada', terapeuta: 'María Fernanda', notas: 'Seguimiento de signos clínicos' },
+    { id: 6, paciente: 'Mateo García Pérez', dni: '73456789', areaClinica: 'Reumatología', fecha: toStr(2), hora: '09:30', estado: 'Pendiente', terapeuta: 'Patricia Sánchez', notas: 'Valoración de dolor crónico' },
+    { id: 7, paciente: 'Isabella López Cruz', dni: '64567890', areaClinica: 'Dermatología', fecha: toStr(3), hora: '10:30', estado: 'Confirmada', terapeuta: 'Andrea Molinelli', notas: 'Control dermatológico' },
+    { id: 8, paciente: 'Santiago Quispe Rojas', dni: '74567890', areaClinica: 'Neumología', fecha: toStr(5), hora: '08:00', estado: 'Pendiente', terapeuta: 'María Fernanda', notas: 'Evaluación respiratoria' },
+    { id: 9, paciente: 'Luciana Díaz García', dni: '65325466', areaClinica: 'Neurología', fecha: toStr(7), hora: '08:00', estado: 'Confirmada', terapeuta: 'Andrea Molinelli', notas: 'Control clínico programado' },
+    { id: 10, paciente: 'Ana Torres Vega', dni: '72345678', areaClinica: 'Pediatría', fecha: toStr(-1), hora: '10:00', estado: 'Completada', terapeuta: 'Patricia Sánchez', notas: 'Control previo' },
   ];
 }
 

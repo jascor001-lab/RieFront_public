@@ -1,9 +1,18 @@
 import { NextResponse } from 'next/server';
 import { getBackendOrigin } from '@/lib/backendOrigin';
 
+function admisionTargets(): string[] {
+  const origin = getBackendOrigin();
+  return [
+    `${origin}/admision`,
+    `${origin}/admision/`,
+    `${origin}/api/admision`,
+    `${origin}/api/admision/`,
+  ];
+}
+
 export async function GET() {
-  const baseUrl = `${getBackendOrigin()}/admision`;
-  const targets = [baseUrl, `${baseUrl}/`];
+  const targets = admisionTargets();
   let lastStatus = 502;
   let lastBody: unknown = { message: 'No se pudo conectar con el servicio de admisión' };
 
@@ -12,6 +21,7 @@ export async function GET() {
       const backendResponse = await fetch(target, {
         method: 'GET',
         cache: 'no-store',
+        signal: AbortSignal.timeout(14_000),
       });
 
       const contentType = backendResponse.headers.get('content-type') || '';
@@ -47,8 +57,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ message: 'JSON inválido' }, { status: 400 });
   }
 
-  const baseUrl = `${getBackendOrigin()}/admision`;
-  const targets = [baseUrl, `${baseUrl}/`];
+  const targets = admisionTargets();
   let lastStatus = 502;
   let lastBody: unknown = { message: 'No se pudo conectar con el servicio de admisión' };
 
@@ -59,6 +68,7 @@ export async function POST(req: Request) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         cache: 'no-store',
+        signal: AbortSignal.timeout(14_000),
       });
 
       const contentType = backendResponse.headers.get('content-type') || '';

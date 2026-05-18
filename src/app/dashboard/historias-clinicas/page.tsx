@@ -1,7 +1,7 @@
 // app/dashboard/historias-clinicas/page.tsx
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useHistoriasStore, HistoriaClinica } from '@/store/useHistoriasStore';
 import { getBackendEvolucionBase } from '@/lib/backendOrigin';
@@ -13,6 +13,7 @@ import {
   normalizarCodigoEvolucion,
   type EvolucionApiItem,
 } from '@/lib/evolucionBd';
+import { exportarPdfHistoriaClinica } from '@/lib/historiaClinicaPdf';
 
 const estadoStyles: Record<string, string> = {
   Activa: 'bg-green-100 text-green-700',
@@ -100,6 +101,15 @@ export default function HistoriasClinicasPage() {
   // Evoluciones del paciente seleccionado (desde BD vía proxy).
   const [evoluciones, setEvoluciones] = useState<EvolucionApiItem[]>([]);
   const [cargandoEvoluciones, setCargandoEvoluciones] = useState(false);
+  const [admisionDetalle, setAdmisionDetalle] = useState<Record<string, unknown> | null>(null);
+  const [triajeDetalle, setTriajeDetalle] = useState<Record<string, unknown> | null>(null);
+  const [cargandoContextoBackend, setCargandoContextoBackend] = useState(false);
+  const [evolucionSeleccionIndex, setEvolucionSeleccionIndex] = useState<number | null>(null);
+  const [generandoPdf, setGenerandoPdf] = useState<'individual' | 'completo' | null>(null);
+  const [pdfStatus, setPdfStatus] = useState<{
+    tipo: 'ok' | 'pendiente' | 'error' | 'info';
+    mensaje: string;
+  } | null>(null);
 
   const historiasFiltradas =
     filtroEstado === 'Todas'
@@ -107,13 +117,69 @@ export default function HistoriasClinicasPage() {
       : historiasData.filter((h) => h.estado === filtroEstado);
 
   const tabs = [
-    { key: 'resumen', label: 'Resumen' },
-    { key: 'motivo', label: 'Motivo' },
-    { key: 'antecedentes', label: 'Antecedentes' },
+    { key: 'resumen', label: 'Resumen clínico' },
+    { key: 'admision', label: 'Admisión' },
+    { key: 'triaje', label: 'Triaje' },
     { key: 'diagnostico', label: 'Diagnóstico' },
-    { key: 'plan', label: 'Plan' },
+    { key: 'tratamiento', label: 'Tratamiento' },
     { key: 'evolucion', label: 'Evolución' },
   ];
+
+  useEffect(() => {
+    if (!selectedHistoria?.dni?.trim()) {
+      setAdmisionDetalle(null);
+      setTriajeDetalle(null);
+      return;
+    }
+    let cancelado = false;
+    const dni = selectedHistoria.dni.trim();
+    setCargandoContextoBackend(true);
+
+    (async () => {
+      try {
+        const [admRes, triajeRes] = await Promise.all([
+          fetch('/api/admision', { method: 'GET', cache: 'no-store' }),
+          fetch(`/api/triaje/dni/${encodeURIComponent(dni)}`, { method: 'GET', cache: 'no-store' }),
+        ]);
+
+        if (!cancelado && admRes.ok) {
+          const body = await admRes.json().catch(() => []);
+          const rows = Array.isArray(body)
+            ? body.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+            : [];
+          const byDni = rows.find(
+            (row) => String(row.dni ?? row.numero_documento ?? '').replace(/\D/g, '') === dni.replace(/\D/g, '')
+          ) ?? null;
+          setAdmisionDetalle(byDni);
+        }
+
+        if (!cancelado && triajeRes.ok) {
+          const body = await triajeRes.json().catch(() => null);
+          if (body && typeof body === 'object' && !Array.isArray(body)) {
+            const b = body as Record<string, unknown>;
+            if (b.data && typeof b.data === 'object' && !Array.isArray(b.data)) {
+              setTriajeDetalle(b.data as Record<string, unknown>);
+            } else {
+              setTriajeDetalle(b);
+            }
+          } else if (Array.isArray(body)) {
+            const first = body.find((x) => x && typeof x === 'object' && !Array.isArray(x)) as
+              | Record<string, unknown>
+              | undefined;
+            setTriajeDetalle(first ?? null);
+          } else {
+            setTriajeDetalle(null);
+          }
+        }
+      } finally {
+        if (!cancelado) setCargandoContextoBackend(false);
+      }
+    })();
+
+    return () => {
+      cancelado = true;
+    };
+  }, [selectedHistoria?.dni]);
 
   /** Trae las evoluciones del paciente seleccionado y las normaliza para mostrar. */
   useEffect(() => {
@@ -165,8 +231,104 @@ export default function HistoriasClinicasPage() {
     };
   }, [selectedHistoria?.dni]);
 
+  useEffect(() => {
+    setEvolucionSeleccionIndex(null);
+    setPdfStatus(null);
+    setGenerandoPdf(null);
+  }, [selectedHistoria?.id]);
+
+  useEffect(() => {
+    if (evoluciones.length === 0) {
+      setEvolucionSeleccionIndex(null);
+      return;
+    }
+    setEvolucionSeleccionIndex((prev) =>
+      prev !== null && prev >= 0 && prev < evoluciones.length ? prev : 0
+    );
+  }, [evoluciones]);
+
+  const codigoEvolucionUi = useCallback((raw: string | null | undefined) => {
+    return normalizarCodigoEvolucion(raw) ?? '';
+  }, []);
+
+  const handleDescargarPdf = useCallback(
+    async (modo: 'individual' | 'completo') => {
+      if (!selectedHistoria) return;
+      if (modo === 'individual') {
+        if (evoluciones.length === 0) {
+          setPdfStatus({
+            tipo: 'error',
+            mensaje: 'No hay evoluciones registradas para exportar.',
+          });
+          return;
+        }
+        if (evolucionSeleccionIndex === null || !evoluciones[evolucionSeleccionIndex]) {
+          setPdfStatus({
+            tipo: 'error',
+            mensaje: 'Selecciona una evolución antes de descargar el PDF individual.',
+          });
+          return;
+        }
+      }
+      try {
+        setGenerandoPdf(modo);
+        setPdfStatus({ tipo: 'info', mensaje: 'Generando PDF...' });
+        const evActiva =
+          modo === 'individual' && evolucionSeleccionIndex !== null
+            ? evoluciones[evolucionSeleccionIndex]
+            : null;
+        const idEv = evActiva
+          ? codigoEvolucionUi(evActiva.id_evolucion) || codigoEvolucionUi(String(evActiva.id ?? ''))
+          : null;
+        const resultado = await exportarPdfHistoriaClinica({
+          historia: selectedHistoria,
+          evoluciones,
+          soloEvolucionId: idEv || null,
+        });
+        if (resultado.uploadStatus === 'ok') {
+          setPdfStatus({
+            tipo: 'ok',
+            mensaje: `PDF "${resultado.filename}" descargado y guardado en BD.`,
+          });
+        } else if (resultado.uploadStatus === 'pendiente') {
+          setPdfStatus({
+            tipo: 'pendiente',
+            mensaje:
+              resultado.uploadMensaje ??
+              `PDF "${resultado.filename}" descargado. (Backend de PDF aún no disponible).`,
+          });
+        } else {
+          setPdfStatus({
+            tipo: 'error',
+            mensaje:
+              resultado.uploadMensaje ??
+              `PDF "${resultado.filename}" descargado, pero falló la subida al backend.`,
+          });
+        }
+      } catch (err) {
+        setPdfStatus({
+          tipo: 'error',
+          mensaje:
+            err instanceof Error
+              ? `Error generando el PDF: ${err.message}`
+              : 'Error generando el PDF.',
+        });
+      } finally {
+        setGenerandoPdf(null);
+      }
+    },
+    [selectedHistoria, evoluciones, evolucionSeleccionIndex, codigoEvolucionUi]
+  );
+
   /** Contenido de cada pestaña, construido a partir de evoluciones reales + datos de la HC. */
   const getTabContent = (h: HistoriaClinica) => {
+    const f = (...vals: unknown[]) => {
+      for (const v of vals) {
+        const t = String(v ?? '').trim();
+        if (t) return t;
+      }
+      return '-';
+    };
     switch (tabActiva) {
       case 'resumen': {
         const bloque = construirBloquePorEvolucion(
@@ -177,10 +339,28 @@ export default function HistoriasClinicasPage() {
         if (h.resumenClinico?.trim()) return h.resumenClinico;
         return `Dx: ${h.diagnostico}. Dr(a): ${h.terapeuta}. Estado: ${h.estado}.`;
       }
-      case 'motivo':
-        return h.motivo || 'Sin motivo registrado.';
-      case 'antecedentes':
-        return h.antecedentes || 'Sin antecedentes registrados.';
+      case 'admision':
+        return [
+          `Paciente: ${f(admisionDetalle?.name, h.paciente)}`,
+          `Documento: ${h.tipoDocumento || 'DNI'} ${f(admisionDetalle?.dni, admisionDetalle?.numero_documento, h.dni)}`,
+          `Nacimiento: ${f(admisionDetalle?.birthdate)}`,
+          `Edad: ${f(admisionDetalle?.age, h.edad)} años`,
+          `Género: ${f(admisionDetalle?.genero, h.genero)}`,
+          `Teléfono: ${f(admisionDetalle?.phone, h.telefono)}`,
+          `Correo: ${f(admisionDetalle?.email, h.email)}`,
+          `Dirección: ${f(admisionDetalle?.addres, admisionDetalle?.address, h.distrito)}`,
+          `Fecha admisión: ${f(admisionDetalle?.fecha, admisionDetalle?.fecha_admision, h.fechaIngreso)}`,
+        ].join('\n');
+      case 'triaje':
+        return [
+          `Peso: ${f(triajeDetalle?.peso)}`,
+          `Talla: ${f(triajeDetalle?.talla)}`,
+          `Temperatura: ${f(triajeDetalle?.temperatura)}`,
+          `IMC: ${f(triajeDetalle?.imc)}`,
+          `Condición inmunológica: ${f(triajeDetalle?.condicion_inmunologica, triajeDetalle?.condicioninmunologica)}`,
+          `Enfermedades hereditarias: ${f(triajeDetalle?.enfermedades_hereditarias, triajeDetalle?.enfermedadeshereditarias)}`,
+          `Medicamentos: ${f(triajeDetalle?.medicamentos)}`,
+        ].join('\n');
       case 'diagnostico': {
         const bloque = construirBloquePorEvolucion(
           evoluciones,
@@ -188,12 +368,12 @@ export default function HistoriasClinicasPage() {
         );
         return bloque || h.diagnostico || 'Sin diagnóstico registrado.';
       }
-      case 'plan': {
+      case 'tratamiento': {
         const bloque = construirBloquePorEvolucion(
           evoluciones,
           (ev) => ev.tratamiento || ev.plan || ''
         );
-        return bloque || h.planTerapeutico || 'Sin plan terapéutico registrado.';
+        return bloque || h.planTerapeutico || 'Sin tratamiento clínico registrado.';
       }
       case 'evolucion': {
         const bloque = construirBloquePorEvolucion(evoluciones, (ev) => ev.observaciones || '');
@@ -215,7 +395,7 @@ export default function HistoriasClinicasPage() {
           <h1 className="text-2xl font-bold text-gray-800">Historias Clínicas</h1>
           <p className="text-sm text-gray-500 mt-1">
             La historia clínica es el documento legal y confidencial que registra toda la información médica del paciente.
-            Incluye datos personales, motivo de consulta, antecedentes, evaluaciones, diagnósticos, plan de tratamiento y evolución.
+            Incluye datos personales, motivo de consulta, antecedentes, evaluaciones, diagnósticos, tratamiento clínico y evolución.
           </p>
         </div>
         <Link
@@ -233,7 +413,7 @@ export default function HistoriasClinicasPage() {
           <div>
             <h3 className="font-semibold text-green-800 text-sm">¿Qué es una Historia Clínica?</h3>
             <p className="text-sm text-green-700/80 mt-1">
-              Es el registro integral de la atención terapéutica de cada paciente. Documenta el motivo de consulta,
+              Es el registro integral de la atención clínica de cada paciente. Documenta el motivo de consulta,
               antecedentes de salud, evaluaciones realizadas, diagnóstico clínico, plan de intervención y la evolución
               del tratamiento. Es un documento confidencial protegido por la ley de protección de datos del paciente.
             </p>
@@ -298,8 +478,8 @@ export default function HistoriasClinicasPage() {
                 {historiasFiltradas.map((h) => (
                   <tr
                     key={h.id}
-                    className={`border-t border-gray-50 hover:bg-green-50/30 transition-colors cursor-pointer ${
-                      selectedHistoria?.id === h.id ? 'bg-green-50/50' : ''
+                    className={`border-t border-gray-50 hover:bg-green-50/30 cursor-pointer transition-colors duration-150 ease-out active:bg-green-50/50 ${
+                      selectedHistoria?.id === h.id ? 'bg-green-50/50 ring-1 ring-inset ring-green-200/60' : ''
                     }`}
                     onClick={() => {
                       setSelectedHistoria(h);
@@ -332,12 +512,12 @@ export default function HistoriasClinicasPage() {
           </div>
         </div>
 
-        {/* Right - Detail Panel */}
-        <div className="space-y-4">
+        {/* Right - Detail Panel: sticky + scroll para navegación fluida entre filas y pestañas */}
+        <div className="space-y-4 lg:sticky lg:top-4 lg:self-start lg:max-h-[min(100dvh-5rem,56rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-0.5 [scrollbar-gutter:stable]">
           {selectedHistoria ? (
             <>
               {/* Patient Info */}
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
+              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 transition-shadow duration-200 hover:shadow-md">
                 <div className="flex items-center justify-between mb-4">
                   <span className="font-mono text-xs bg-green-100 text-green-700 px-2 py-1 rounded-lg">{selectedHistoria.codigo}</span>
                   <span className={`px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[selectedHistoria.estado] ?? 'bg-gray-100 text-gray-600'}`}>
@@ -371,41 +551,126 @@ export default function HistoriasClinicasPage() {
               </div>
 
               {/* Clinical Tabs */}
-              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-                <div className="flex border-b overflow-x-auto">
+              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden transition-shadow duration-200 hover:shadow-md">
+                <div
+                  className="flex flex-wrap gap-1.5 border-b border-gray-100 bg-gradient-to-b from-gray-50/90 to-white p-2"
+                  role="tablist"
+                  aria-label="Secciones de la historia clínica"
+                >
                   {tabs.map((tab) => (
                     <button
                       key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={tabActiva === tab.key}
                       onClick={() => setTabActiva(tab.key)}
-                      className={`px-4 py-3 text-xs font-medium whitespace-nowrap transition-colors ${
+                      className={`rounded-lg px-3 py-2 text-left text-xs font-medium leading-snug transition-all duration-200 sm:px-3.5 sm:text-[13px] ${
                         tabActiva === tab.key
-                          ? 'text-green-700 border-b-2 border-green-600 bg-green-50/50'
-                          : 'text-gray-500 hover:text-gray-700'
+                          ? 'bg-white text-green-800 shadow-sm ring-1 ring-green-200/80'
+                          : 'text-gray-600 hover:bg-white/80 hover:text-gray-900'
                       }`}
                     >
                       {tab.label}
                     </button>
                   ))}
                 </div>
-                <div className="p-5">
-                  {cargandoEvoluciones && tabActiva !== 'motivo' && tabActiva !== 'antecedentes' ? (
-                    <p className="text-sm text-gray-400 italic">Cargando seguimiento clínico...</p>
+                <div
+                  key={`${selectedHistoria.id}-${tabActiva}`}
+                  className="dashboard-panel-enter p-5"
+                >
+                  {(cargandoEvoluciones || cargandoContextoBackend) && tabActiva !== 'resumen' ? (
+                    <p className="text-sm text-gray-400 italic">Cargando información clínica del backend...</p>
                   ) : (
-                    <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
+                    <p className="min-h-[10rem] text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
                       {getTabContent(selectedHistoria)}
                     </p>
                   )}
                 </div>
               </div>
 
+              {/* Descarga PDF */}
+              <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 space-y-3">
+                <div>
+                  <h4 className="text-sm font-semibold text-gray-800">Descargar historia clínica</h4>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    PDF completo con admisión, triaje y evoluciones, o solo la evolución seleccionada.
+                  </p>
+                </div>
+
+                {evoluciones.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="hc-evolucion-pdf" className="text-xs font-semibold text-gray-600">
+                      Evolución para PDF individual
+                    </label>
+                    <select
+                      id="hc-evolucion-pdf"
+                      value={evolucionSeleccionIndex ?? 0}
+                      onChange={(e) => setEvolucionSeleccionIndex(Number(e.target.value))}
+                      disabled={!!generandoPdf || cargandoEvoluciones}
+                      className="w-full rounded-xl border border-gray-200 bg-gray-50/80 py-2 pl-3 pr-8 text-sm font-mono text-green-800 focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/25 disabled:opacity-50"
+                    >
+                      {evoluciones.map((ev, index) => {
+                        const codigo =
+                          codigoEvolucionUi(ev.id_evolucion) ||
+                          codigoEvolucionUi(String(ev.id ?? '')) ||
+                          `EV-${String(index + 1).padStart(4, '0')}`;
+                        const fecha = fechaCorta(ev.fecha_hora);
+                        return (
+                          <option key={`${codigo}-${String(ev.id ?? '')}-${index}`} value={index}>
+                            {fecha ? `${codigo} · ${fecha}` : codigo}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleDescargarPdf('completo')}
+                    disabled={!!generandoPdf || cargandoEvoluciones}
+                    className="w-full px-4 py-2.5 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {generandoPdf === 'completo' ? 'Generando...' : 'Descargar PDF completo'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDescargarPdf('individual')}
+                    disabled={
+                      !!generandoPdf ||
+                      cargandoEvoluciones ||
+                      evoluciones.length === 0 ||
+                      evolucionSeleccionIndex === null
+                    }
+                    className="w-full px-4 py-2.5 border-2 border-green-600 bg-white text-green-700 rounded-xl text-sm font-medium hover:bg-green-50 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {generandoPdf === 'individual' ? 'Generando...' : 'Descargar PDF de esta evolución'}
+                  </button>
+                </div>
+
+                {pdfStatus && (
+                  <div
+                    className={`rounded-lg px-3 py-2 text-xs ${
+                      pdfStatus.tipo === 'ok'
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                        : pdfStatus.tipo === 'pendiente'
+                          ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                          : pdfStatus.tipo === 'error'
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-blue-50 text-blue-700 border border-blue-200'
+                    }`}
+                  >
+                    {pdfStatus.mensaje}
+                  </div>
+                )}
+              </div>
+
               {/* Actions */}
-              <div className="flex gap-2">
-                <button className="flex-1 px-4 py-2.5 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors">
-                  Descargar HC
-                </button>
+              <div className="flex flex-wrap gap-2">
                 <Link
                   href={`/dashboard/historias-clinicas/editar/${selectedHistoria.id}`}
-                  className="flex-1 px-4 py-2.5 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors text-center"
+                  className="w-full px-4 py-2.5 bg-gray-100 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-200 transition-colors duration-200 text-center"
                 >
                   Editar
                 </Link>

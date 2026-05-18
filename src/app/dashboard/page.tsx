@@ -117,29 +117,57 @@ export default function DashboardPage() {
     [seguimientos, pertenece]
   );
 
+  /**
+   * Si el backend trae historias/citas sin profesional asignado todavía,
+   * no dejar el dashboard vacío: mostrar el total del sistema.
+   */
+  const historiasVisibles: HistoriaClinica[] = useMemo(
+    () => (historiasDelDoctor.length > 0 ? historiasDelDoctor : historias),
+    [historiasDelDoctor, historias]
+  );
+  const citasVisibles: Cita[] = useMemo(
+    () => (citasDelDoctor.length > 0 ? citasDelDoctor : citas),
+    [citasDelDoctor, citas]
+  );
+  const seguimientosVisibles: SeguimientoClinico[] = useMemo(
+    () => (seguimientosDelDoctor.length > 0 ? seguimientosDelDoctor : seguimientos),
+    [seguimientosDelDoctor, seguimientos]
+  );
+  const usaFallbackSistema = !esStaff && historiasDelDoctor.length === 0 && historias.length > 0;
+
   /** KPIs. */
-  const pacientesActivos = historiasDelDoctor.filter((h) => h.estado === 'Activa').length;
-  const citasHoy = citasDelDoctor.filter((c) => c.fecha === hoyStr).length;
+  const pacientesActivos = useMemo(() => {
+    const dnis = new Set(
+      historiasVisibles
+        .filter((h) => h.estado === 'Activa')
+        .map((h) => String(h.dni || '').trim())
+        .filter(Boolean)
+    );
+    return dnis.size;
+  }, [historiasVisibles]);
+  const citasHoy = citasVisibles.filter((c) => c.fecha === hoyStr).length;
   const historiasCreadas = historias.length;
-  const reportesDelMes = seguimientosDelDoctor.filter((s) => {
+  const reportesDelMes = seguimientosVisibles.filter((s) => {
     const f = new Date(s.fechaHora);
     return Number.isFinite(f.getTime()) && f >= inicioDeMes;
   }).length;
 
   /** Tabla "Citas de hoy" enriquecida con diagnóstico desde la HC del paciente. */
   const citasDeHoy = useMemo(() => {
-    return citasDelDoctor
+    return citasVisibles
       .filter((c) => c.fecha === hoyStr)
       .map((c) => {
-        const hc = historias.find((h) => h.paciente.toLowerCase() === c.paciente.toLowerCase());
+        const hc =
+          historias.find((h) => h.dni?.trim() === c.dni?.trim()) ??
+          historias.find((h) => h.paciente.toLowerCase() === c.paciente.toLowerCase());
         return { ...c, diagnostico: hc?.diagnostico ?? c.areaClinica };
       })
       .sort((a, b) => a.hora.localeCompare(b.hora));
-  }, [citasDelDoctor, historias, hoyStr]);
+  }, [citasVisibles, historias, hoyStr]);
 
   /** Alertas: citas dentro de los próximos 5 días (sin contar las de hoy). */
   const alertasProximas = useMemo(() => {
-    return citasDelDoctor
+    return citasVisibles
       .map((c) => {
         const f = parseFechaDDMMYYYY(c.fecha);
         if (!f) return null;
@@ -148,23 +176,23 @@ export default function DashboardPage() {
       })
       .filter((x): x is { cita: Cita; dias: number } => !!x && x.dias >= 0 && x.dias <= 5 && x.cita.estado !== 'Cancelada')
       .sort((a, b) => a.dias - b.dias);
-  }, [citasDelDoctor, hoy]);
+  }, [citasVisibles, hoy]);
 
   /** Resumen semanal: completadas, historias actualizadas, reportes generados. */
   const resumenSemanal = useMemo(() => {
-    const citasEstaSemana = citasDelDoctor.filter((c) => {
+    const citasEstaSemana = citasVisibles.filter((c) => {
       const f = parseFechaDDMMYYYY(c.fecha);
       return f && f >= inicioDeSemana;
     });
     const completadas = citasEstaSemana.filter((c) => c.estado === 'Completada').length;
     const totalSemana = citasEstaSemana.length || 1;
 
-    const historiasActualizadas = historiasDelDoctor.filter((h) => {
+    const historiasActualizadas = historiasVisibles.filter((h) => {
       const f = parseFechaDDMMYYYY(h.ultimaActualizacion);
       return f && f >= inicioDeSemana;
     }).length;
 
-    const reportesGenerados = seguimientosDelDoctor.filter((s) => {
+    const reportesGenerados = seguimientosVisibles.filter((s) => {
       const f = new Date(s.fechaHora);
       return Number.isFinite(f.getTime()) && f >= inicioDeSemana;
     }).length;
@@ -173,8 +201,8 @@ export default function DashboardPage() {
       citasCompletadas: { hechas: completadas, total: citasEstaSemana.length, pct: Math.round((completadas / totalSemana) * 100) },
       historiasActualizadas: {
         hechas: historiasActualizadas,
-        total: Math.max(historiasDelDoctor.length, 1),
-        pct: Math.min(100, Math.round((historiasActualizadas / Math.max(historiasDelDoctor.length, 1)) * 100)),
+        total: Math.max(historiasVisibles.length, 1),
+        pct: Math.min(100, Math.round((historiasActualizadas / Math.max(historiasVisibles.length, 1)) * 100)),
       },
       reportesGenerados: {
         hechas: reportesGenerados,
@@ -182,12 +210,12 @@ export default function DashboardPage() {
         pct: Math.min(100, Math.round((reportesGenerados / Math.max(citasEstaSemana.length || 5, 1)) * 100)),
       },
     };
-  }, [citasDelDoctor, historiasDelDoctor, seguimientosDelDoctor, inicioDeSemana]);
+  }, [citasVisibles, historiasVisibles, seguimientosVisibles, inicioDeSemana]);
 
   /** Actividad reciente derivada de historias y seguimientos. */
   const actividadReciente = useMemo(() => {
     const items: Array<{ tipo: 'hc' | 'reporte' | 'nuevo'; texto: string; fecha: Date; icono: string }> = [];
-    historiasDelDoctor.forEach((h) => {
+    historiasVisibles.forEach((h) => {
       const f = parseFechaDDMMYYYY(h.ultimaActualizacion);
       if (f) {
         items.push({
@@ -207,7 +235,7 @@ export default function DashboardPage() {
         });
       }
     });
-    seguimientosDelDoctor.forEach((s) => {
+    seguimientosVisibles.forEach((s) => {
       const f = new Date(s.fechaHora);
       if (Number.isFinite(f.getTime())) {
         const hc = historias.find((h) => h.id === s.historiaId);
@@ -222,7 +250,7 @@ export default function DashboardPage() {
     return items
       .sort((a, b) => b.fecha.getTime() - a.fecha.getTime())
       .slice(0, 6);
-  }, [historiasDelDoctor, seguimientosDelDoctor, historias]);
+  }, [historiasVisibles, seguimientosVisibles, historias]);
 
   return (
     <div className="space-y-6">
@@ -243,7 +271,11 @@ export default function DashboardPage() {
           <p className="text-xs text-gray-500 font-medium uppercase tracking-wider">Pacientes activos</p>
           <h3 className="text-3xl font-bold text-green-700 mt-1">{pacientesActivos}</h3>
           <p className="text-[11px] text-gray-400 mt-1">
-            {esStaff ? 'Total del sistema (Activas)' : `Asignados a ${fullName || 'ti'}`}
+            {esStaff
+              ? 'Total del sistema (Activas)'
+              : usaFallbackSistema
+                ? 'Mostrando total del sistema'
+                : `Asignados a ${fullName || 'ti'}`}
           </p>
         </div>
         <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm">

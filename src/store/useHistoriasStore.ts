@@ -6,7 +6,7 @@ export type HistoriaClinica = {
   codigo: string;
   paciente: string;
   edad: number;
-  tipoDocumento?: 'DNI' | 'CE';
+  tipoDocumento?: string;
   dni: string;
   fechaIngreso: string;
   terapeuta: string;
@@ -45,6 +45,8 @@ export type SeguimientoClinicoInput = Omit<SeguimientoClinico, 'id'> & { id?: st
 interface HistoriasState {
   historias: HistoriaClinica[];
   seguimientos: SeguimientoClinico[];
+  setHistorias: (historias: HistoriaClinica[]) => void;
+  setSeguimientos: (seguimientos: SeguimientoClinico[]) => void;
   addHistoria: (historia: Omit<HistoriaClinica, 'id'>) => number;
   updateHistoria: (id: number, historiaActualizada: Partial<HistoriaClinica>) => void;
   addSeguimiento: (seguimiento: SeguimientoClinicoInput) => void;
@@ -59,7 +61,7 @@ const initialHistorias: HistoriaClinica[] = [
     proximaEvaluacion: '15/06/2026',
     motivo: 'Dificultades en la expresión verbal y comprensión de instrucciones complejas. Referida por el colegio.',
     antecedentes: 'Parto a término sin complicaciones. Desarrollo motor normal. Retraso en inicio del habla (primeras palabras a los 24 meses). Sin antecedentes familiares relevantes.',
-    planTerapeutico: 'Terapia de lenguaje 2 veces por semana. Ejercicios de articulación y comprensión. Coordinación con escuela para adaptaciones curriculares.',
+    planTerapeutico: 'Plan de tratamiento clínico con sesiones de control, ejercicios de articulación y coordinación con la escuela.',
     evolucion: 'Mejora notable en articulación de fonemas /r/ y /s/. Incremento de vocabulario en un 30%. Sigue requiriendo apoyo en oraciones complejas.',
   },
   {
@@ -70,7 +72,7 @@ const initialHistorias: HistoriaClinica[] = [
     proximaEvaluacion: '01/07/2026',
     motivo: 'Dificultades de atención en el aula, conducta impulsiva y dificultad para seguir instrucciones. Referido por neuropediatra.',
     antecedentes: 'Embarazo controlado. Parto por cesárea. Desarrollo motor dentro de lo esperado. Padre con diagnóstico de TDAH en la infancia.',
-    planTerapeutico: 'Terapia conductual semanal. Estrategias de autorregulación. Coordinación con padres y colegio para establecer rutinas y refuerzos positivos.',
+    planTerapeutico: 'Plan clínico semanal con estrategias de autorregulación y coordinación con padres/colegio.',
     evolucion: 'Mejora en la atención sostenida en sesiones (hasta 15 min). Se continúa trabajando en el manejo de impulsos. Padres reportan mejoría en casa.',
   },
   {
@@ -81,7 +83,7 @@ const initialHistorias: HistoriaClinica[] = [
     proximaEvaluacion: '20/05/2026',
     motivo: 'Hipersensibilidad táctil y auditiva. Dificultad para participar en actividades grupales. Rechaza ciertas texturas de alimentos.',
     antecedentes: 'Sin complicaciones perinatales. Alergias alimentarias (gluten). Madre con sensibilidad sensorial.',
-    planTerapeutico: 'Terapia de integración sensorial 2 veces por semana. Dieta sensorial en casa. Desensibilización progresiva.',
+    planTerapeutico: 'Plan de manejo clínico sensorial con controles periódicos, pauta domiciliaria y desensibilización progresiva.',
     evolucion: 'Tolerancia a texturas ha mejorado (ahora acepta 3 alimentos nuevos). Menor reactividad al ruido en ambiente controlado.',
   },
   {
@@ -92,7 +94,7 @@ const initialHistorias: HistoriaClinica[] = [
     proximaEvaluacion: '10/06/2026',
     motivo: 'Dificultades en lectura y escritura. Confusión de letras y omisión de palabras al leer. Rendimiento escolar por debajo de lo esperado.',
     antecedentes: 'Desarrollo general normal. Tío materno con dificultades similares. Evaluación neuropsicológica confirma dislexia.',
-    planTerapeutico: 'Terapia especializada en lectoescritura. Método multisensorial (Orton-Gillingham). Coordinación con colegio para evaluaciones adaptadas.',
+    planTerapeutico: 'Plan clínico de lectoescritura con método multisensorial y coordinación escolar para evaluaciones adaptadas.',
     evolucion: 'Velocidad de lectura mejoró un 40%. Errores de escritura reducidos. Mejor autoestima académica. Se mantiene apoyo para comprensión lectora.',
   },
   {
@@ -103,7 +105,7 @@ const initialHistorias: HistoriaClinica[] = [
     proximaEvaluacion: '30/04/2026',
     motivo: 'Temores excesivos para su edad, dificultad para dormir sola, llanto frecuente al separarse de los padres.',
     antecedentes: 'Padres divorciados (separación hace 1 año). Madre con antecedente de ansiedad generalizada. Cambio de colegio reciente.',
-    planTerapeutico: 'Terapia cognitivo-conductual adaptada. Técnicas de relajación y respiración. Terapia de juego. Orientación a padres.',
+    planTerapeutico: 'Plan de manejo clínico adaptado con técnicas de relajación, respiración y orientación a padres.',
     evolucion: 'Menor frecuencia de episodios de llanto. Duerme sola 4 noches/semana (antes 0). Se evalúa reducir frecuencia de sesiones.',
   },
   {
@@ -114,14 +116,16 @@ const initialHistorias: HistoriaClinica[] = [
     proximaEvaluacion: '-',
     motivo: 'Dificultades en la pronunciación de fonemas /r/, /rr/, /s/ y grupos consonánticos.',
     antecedentes: 'Otitis media recurrente en primera infancia. Uso de tubitos de ventilación a los 2 años. Sin otros antecedentes relevantes.',
-    planTerapeutico: 'Completado. 42 sesiones de terapia de articulación. Fonemas corregidos exitosamente.',
-    evolucion: 'Alta terapéutica. Todos los fonemas trabajados producidos correctamente en habla espontánea. Sin necesidad de seguimiento adicional.',
+    planTerapeutico: 'Manejo clínico completado. Fonemas corregidos y alta por evolución favorable.',
+    evolucion: 'Alta clínica. Evolución favorable y sin necesidad de seguimiento adicional.',
   },
 ];
 
 export const useHistoriasStore = create<HistoriasState>((set) => ({
   historias: initialHistorias,
   seguimientos: [],
+  setHistorias: (historias) => set({ historias }),
+  setSeguimientos: (seguimientos) => set({ seguimientos }),
   addHistoria: (historiaParaAgregar) => {
     let newId = 0;
     set((state) => {

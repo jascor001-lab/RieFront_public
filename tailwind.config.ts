@@ -42,6 +42,11 @@ const config: Config = {
           "0%": { transform: "translateX(-100%)" },
           "100%": { transform: "translateX(220%)" },
         },
+        blob: {
+          "0%, 100%": { transform: "translate(0, 0) scale(1)" },
+          "33%": { transform: "translate(24px, -36px) scale(1.05)" },
+          "66%": { transform: "translate(-16px, 16px) scale(0.95)" },
+        },
       },
       animation: {
         "tab-in": "tab-in 320ms ease-out both",
@@ -49,6 +54,11 @@ const config: Config = {
         "page-enter": "page-enter 480ms cubic-bezier(0.22, 1, 0.36, 1) both",
         "nav-pop": "nav-pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both",
         "shimmer-line": "shimmer-line 1.2s ease-in-out infinite",
+        blob: "blob 8s ease-in-out infinite",
+      },
+      animationDelay: {
+        2000: "2s",
+        4000: "4s",
       },
       fontFamily: {
         sans: [

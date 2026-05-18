@@ -10,22 +10,45 @@ export async function GET(_req: Request, { params }: Params) {
     return NextResponse.json({ message: 'DNI requerido' }, { status: 400 });
   }
 
-  try {
-    const backendResponse = await fetch(
-      `${getBackendOrigin()}/admision/dni/${encodeURIComponent(dni)}`,
-      { method: 'GET', cache: 'no-store' }
-    );
+  const origin = getBackendOrigin();
+  const enc = encodeURIComponent(dni);
+  const targets = [
+    `${origin}/admision/dni/${enc}`,
+    `${origin}/api/admision/dni/${enc}`,
+  ];
 
-    const contentType = backendResponse.headers.get('content-type') || '';
-    const body = contentType.includes('application/json')
-      ? await backendResponse.json()
-      : { message: await backendResponse.text() };
+  let lastStatus = 502;
+  let lastBody: unknown = { message: 'No se pudo conectar con el servicio de admisión' };
 
-    return NextResponse.json(body, { status: backendResponse.status });
-  } catch {
-    return NextResponse.json(
-      { message: 'No se pudo conectar con el servicio de admisión' },
-      { status: 502 }
-    );
+  for (const target of targets) {
+    try {
+      const backendResponse = await fetch(target, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(14_000),
+      });
+
+      const contentType = backendResponse.headers.get('content-type') || '';
+      const body = contentType.includes('application/json')
+        ? await backendResponse.json()
+        : { message: await backendResponse.text() };
+
+      if (backendResponse.status !== 404 || target === targets[targets.length - 1]) {
+        return NextResponse.json(body, { status: backendResponse.status });
+      }
+
+      lastStatus = backendResponse.status;
+      lastBody = body;
+    } catch (err) {
+      lastStatus = 502;
+      lastBody = {
+        message: 'No se pudo conectar con el servicio de admisión',
+        ...(process.env.NODE_ENV === 'development' && {
+          detail: err instanceof Error ? err.message : String(err),
+        }),
+      };
+    }
   }
+
+  return NextResponse.json(lastBody, { status: lastStatus });
 }

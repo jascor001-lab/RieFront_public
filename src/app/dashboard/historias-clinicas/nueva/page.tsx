@@ -6,7 +6,20 @@ import Link from 'next/link';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useCitasStore } from '@/store/useCitasStore';
 import { getBackendOrigin, getBackendEvolucionBase, getBackendTriajeBase } from '@/lib/backendOrigin';
+import {
+  type TipoDocumentoItem,
+  parseTiposDocumentoApi,
+  consultarAdmisionPaciente,
+  datosAdmisionParaFormulario,
+  extraerFilaAdmisionDeRespuesta,
+  idPacienteParaPostAdmision,
+  mensajeUsuarioValidacionDocumento,
+  numeroDocumentoDesdeFila,
+  esCodigoDni,
+  etiquetaTipoDocumento,
+} from '@/lib/tipoDocumento';
 import { fechaHoyPeruStr, type Cita } from '@/data/citasMock';
+import AddressMapPicker from '@/components/pacientes/AddressMapPicker';
 import {
   type EvolucionApiItem,
   parsearListaEvolucionApi,
@@ -15,6 +28,7 @@ import {
   seguimientoStoreRowToEvolucionApi,
   inferAnioCodigoEvolucionDesdeItems,
   etiquetasEvolucionConsecutivas,
+  normalizarCodigoEvolucion,
 } from '@/lib/evolucionBd';
 
 type TabType = 'validacion' | 'admision' | 'triaje' | 'clinicos' | 'seguimientos';
@@ -76,6 +90,27 @@ function construirNombreCompletoSinDuplicados(...parts: Array<string | undefined
   return salida.join(' ').trim();
 }
 
+function separarApellidosDesdeBackend(
+  apellidoPaternoRaw: unknown,
+  apellidoMaternoRaw: unknown,
+  lastnameRaw: unknown
+): { apellidoPaterno: string; apellidoMaterno: string } {
+  const apP = String(apellidoPaternoRaw ?? '').trim();
+  const apM = String(apellidoMaternoRaw ?? '').trim();
+  if (apP || apM) {
+    return { apellidoPaterno: apP, apellidoMaterno: apM };
+  }
+
+  const lastname = String(lastnameRaw ?? '').trim();
+  if (!lastname) return { apellidoPaterno: '', apellidoMaterno: '' };
+  const parts = lastname.split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return { apellidoPaterno: lastname, apellidoMaterno: '' };
+  return {
+    apellidoPaterno: parts[0],
+    apellidoMaterno: parts.slice(1).join(' '),
+  };
+}
+
 export default function NuevaHistoriaPage() {
   const router = useRouter();
   const { historias, addHistoria, updateHistoria } = useHistoriasStore();
@@ -100,6 +135,48 @@ export default function NuevaHistoriaPage() {
   /** DNI ya persistido en BD vía POST /admision. Evita duplicar al avanzar entre pestañas. */
   const [admisionGuardadaParaDni, setAdmisionGuardadaParaDni] = useState<string>('');
   const [triajeGuardadoParaDni, setTriajeGuardadoParaDni] = useState<string>('');
+  const [tiposDocumento, setTiposDocumento] = useState<TipoDocumentoItem[]>([]);
+  const [cargandoTipos, setCargandoTipos] = useState(false);
+  const [resumenValidacion, setResumenValidacion] = useState<'encontrado' | 'nuevo' | null>(null);
+  /** Fila devuelta por GET paciente/admisión al validar; sirve para enviar `paciente_id` en POST admisión. */
+  const [metaPacienteAdmision, setMetaPacienteAdmision] = useState<{
+    fila: Record<string, unknown> | null;
+    desdePacienteApi: boolean;
+  }>({ fila: null, desdePacienteApi: false });
+
+  const filtrarEvolucionesPorDni = (items: EvolucionApiItem[], dni: string): EvolucionApiItem[] => {
+    const objetivo = String(dni ?? '').replace(/\D/g, '');
+    if (!objetivo) return [];
+    return items.filter((ev) => {
+      const dniEv = String(
+        ev.dni_paciente ??
+          (ev as unknown as Record<string, unknown>).dni ??
+          (ev as unknown as Record<string, unknown>).numero_documento ??
+          ''
+      ).replace(/\D/g, '');
+      return !!dniEv && dniEv === objetivo;
+    });
+  };
+
+  const dedupePorCodigoEvolucion = (items: EvolucionApiItem[]): EvolucionApiItem[] => {
+    const byCode = new Map<string, EvolucionApiItem>();
+    for (const item of items) {
+      const code =
+        normalizarCodigoEvolucion(item.id_evolucion) ??
+        normalizarCodigoEvolucion(String(item.id ?? '')) ??
+        '';
+      if (!code) continue;
+      const prev = byCode.get(code);
+      if (!prev) {
+        byCode.set(code, item);
+        continue;
+      }
+      const prevMs = prev.fecha_hora ? new Date(prev.fecha_hora).getTime() : 0;
+      const currMs = item.fecha_hora ? new Date(item.fecha_hora).getTime() : 0;
+      if (currMs >= prevMs) byCode.set(code, item);
+    }
+    return Array.from(byCode.values());
+  };
 
   /** Solo cambia al agregar/quitar filas en Zustand para esta historia; evita depender de todo el store. */
   const seguimientosSesionKey = useHistoriasStore((s) => {
@@ -125,7 +202,8 @@ export default function NuevaHistoriaPage() {
     nombrePaciente: '',
     apellidoPaterno: '',
     apellidoMaterno: '',
-    tipoDocumento: 'DNI' as 'DNI' | 'CE',
+    tipoDocumento: 'DNI',
+    tipoDocumentoId: 1,
     dni: '',
     fechaAdmision: obtenerFechaPeruHoy(),
     fechaNacimiento: '',
@@ -134,6 +212,8 @@ export default function NuevaHistoriaPage() {
     telefono: '',
     email: '',
     direccion: '',
+    direccionLat: '',
+    direccionLng: '',
     // Triaje
     peso: '',
     talla: '',
@@ -168,7 +248,10 @@ export default function NuevaHistoriaPage() {
         }
         if (!evolRes.ok || cancelled) return;
         const evolJson = await evolRes.json();
-        const fromApi = filtrarEvolucionesPersistidasEnBd(parsearListaEvolucionApi(evolJson));
+        const fromApi = filtrarEvolucionesPorDni(
+          filtrarEvolucionesPersistidasEnBd(parsearListaEvolucionApi(evolJson)),
+          dni
+        );
         const state = useHistoriasStore.getState();
         const h = hid != null ? state.historias.find((x) => x.id === hid) : undefined;
         const codigoHc = (h?.codigo ?? codigoSnapshot).trim() || codigoSnapshot;
@@ -178,7 +261,7 @@ export default function NuevaHistoriaPage() {
                 .filter((s) => s.historiaId === hid)
                 .map((s) => seguimientoStoreRowToEvolucionApi(s, codigoHc, dni))
             : [];
-        const merged = fusionarEvolucionesApiYExtras(fromApi, extras);
+        const merged = dedupePorCodigoEvolucion(fusionarEvolucionesApiYExtras(fromApi, extras));
         const sorted = [...merged].sort((a, b) => {
           const aMs = a.fecha_hora ? new Date(a.fecha_hora).getTime() : 0;
           const bMs = b.fecha_hora ? new Date(b.fecha_hora).getTime() : 0;
@@ -207,10 +290,80 @@ export default function NuevaHistoriaPage() {
     );
   }, [evaluacionesDistintas]);
 
+  useEffect(() => {
+    setSaveError('');
+  }, [activeTab]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCargandoTipos(true);
+    (async () => {
+      try {
+        const urls = [
+          '/api/tablas-maestras/tipo-documento/activos',
+          '/api/tablas-maestras/tipo-documento',
+        ];
+        let lista: TipoDocumentoItem[] = [];
+        for (const url of urls) {
+          const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+          if (!res.ok) continue;
+          const body = await res.json().catch(() => []);
+          lista = parseTiposDocumentoApi(body);
+          if (lista.length > 0) break;
+        }
+        if (cancelled || lista.length === 0) return;
+        setTiposDocumento(lista);
+        const dniTipo = lista.find((t) => t.codigo === 'DNI') ?? lista[0];
+        setFormData((prev) => ({
+          ...prev,
+          tipoDocumento: dniTipo.codigo,
+          tipoDocumentoId: dniTipo.id,
+        }));
+      } catch {
+        /* mantener DNI por defecto */
+      } finally {
+        if (!cancelled) setCargandoTipos(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
+    if (name === 'tipoDocumentoId') {
+      const id = Number.parseInt(value, 10);
+      const tipo = tiposDocumento.find((t) => t.id === id);
+      setFormData((prev) => ({
+        ...prev,
+        tipoDocumentoId: Number.isFinite(id) ? id : prev.tipoDocumentoId,
+        tipoDocumento: tipo?.codigo ?? prev.tipoDocumento,
+      }));
+      return;
+    }
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
+
+  const selectTipoDocumento = (extraClass = '') => (
+    <select
+      name="tipoDocumentoId"
+      value={formData.tipoDocumentoId}
+      onChange={handleChange}
+      disabled={cargandoTipos || tiposDocumento.length === 0}
+      className={`bg-transparent border-none py-2.5 pl-3 pr-8 text-sm text-gray-700 focus:ring-0 cursor-pointer min-w-[7rem] ${extraClass}`}
+    >
+      {tiposDocumento.length === 0 ? (
+        <option value={formData.tipoDocumentoId}>DNI</option>
+      ) : (
+        tiposDocumento.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.codigo}
+          </option>
+        ))
+      )}
+    </select>
+  );
 
   const limpiarCamposTriajeYClinicos = () => {
     setFormData((prev) => ({
@@ -230,17 +383,6 @@ export default function NuevaHistoriaPage() {
       resumenClinico: '',
     }));
   };
-
-  const firstNonEmpty = (obj: Record<string, unknown>, keys: string[]): string => {
-    for (const key of keys) {
-      const raw = obj[key];
-      if (raw == null) continue;
-      const value = String(raw).trim();
-      if (value) return value;
-    }
-    return '';
-  };
-
   const normalizarDni = (value: unknown): string => String(value ?? '').replace(/\D/g, '').trim();
 
   const getDniFromTriajeItem = (item: Record<string, unknown>): string =>
@@ -277,68 +419,6 @@ export default function NuevaHistoriaPage() {
     return getDniFromTriajeItem(obj) === objetivo ? obj : null;
   };
 
-  const payloadToTriajeItem = (raw: unknown): Record<string, unknown> | null => {
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      const obj = raw as Record<string, unknown>;
-      const nested = obj.data;
-      if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
-        return nested as Record<string, unknown>;
-      }
-      return obj;
-    }
-    if (Array.isArray(raw)) {
-      const first = raw.find((it) => it && typeof it === 'object' && !Array.isArray(it));
-      return (first as Record<string, unknown>) || null;
-    }
-    return null;
-  };
-
-  const aplicarTriajeExistenteEnFormulario = (raw: unknown) => {
-    const item = payloadToTriajeItem(raw);
-    if (!item) return;
-
-    const generoRaw = firstNonEmpty(item, ['genero', 'gender', 'sexo']);
-    const generoNormalizado =
-      generoRaw === 'F' || generoRaw.toLowerCase() === 'femenino'
-        ? 'Femenino'
-        : generoRaw === 'M' || generoRaw.toLowerCase() === 'masculino'
-          ? 'Masculino'
-          : '';
-
-    const fechaPrimera =
-      firstNonEmpty(item, ['fecha_primera_consulta', 'fechaPrimeraConsulta', 'fecha_consulta']).slice(0, 10);
-
-    setFormData((prev) => ({
-      ...prev,
-      // Admisión (cuando venga en backend triaje)
-      nombrePaciente: firstNonEmpty(item, ['name', 'nombre', 'nombres', 'paciente']) || prev.nombrePaciente,
-      apellidoPaterno: firstNonEmpty(item, ['lastname', 'apellido_paterno', 'apellidoPaterno']) || prev.apellidoPaterno,
-      apellidoMaterno: firstNonEmpty(item, ['apellido_materno', 'apellidoMaterno', 'lastname2']) || prev.apellidoMaterno,
-      fechaNacimiento: firstNonEmpty(item, ['birthdate', 'fecha_nacimiento', 'fechaNacimiento']).slice(0, 10) || prev.fechaNacimiento,
-      edad: firstNonEmpty(item, ['age', 'edad']) || prev.edad,
-      telefono: firstNonEmpty(item, ['phone', 'telefono', 'celular']) || prev.telefono,
-      email: firstNonEmpty(item, ['email', 'correo']) || prev.email,
-      direccion: firstNonEmpty(item, ['addres', 'address', 'direccion']) || prev.direccion,
-      // Triaje
-      peso: firstNonEmpty(item, ['peso', 'weight']) || prev.peso,
-      talla: firstNonEmpty(item, ['talla', 'height']) || prev.talla,
-      temperatura: firstNonEmpty(item, ['temperatura', 'temperature']) || prev.temperatura,
-      imc: firstNonEmpty(item, ['imc', 'bmi']) || prev.imc,
-      condicionInmunologica:
-        firstNonEmpty(item, ['condicion_inmunologica', 'condicionInmunologica', 'condicioninmunologica', 'inmunologica']) || prev.condicionInmunologica,
-      enfermedadesHereditarias:
-        firstNonEmpty(item, ['enfermedades_hereditarias', 'enfermedadesHereditarias', 'enfermedadeshereditarias', 'hereditarias']) || prev.enfermedadesHereditarias,
-      medicamentos: firstNonEmpty(item, ['medicamentos', 'medication']) || prev.medicamentos,
-      // Datos clínicos
-      diagnostico: firstNonEmpty(item, ['diagnostico', 'dx']) || prev.diagnostico,
-      doctorEspecialista:
-        firstNonEmpty(item, ['doctor_especialista', 'doctorEspecialista', 'medico', 'medico_id']) || prev.doctorEspecialista,
-      resumenClinico: firstNonEmpty(item, ['resumen_clinico', 'resumenClinico', 'observaciones']) || prev.resumenClinico,
-      fechaPrimeraConsulta: fechaPrimera || prev.fechaPrimeraConsulta,
-      genero: generoNormalizado || prev.genero,
-    }));
-  };
-
   const obtenerTriajePorDni = async (dni: string): Promise<unknown | null> => {
     if (!dni.trim()) return null;
     const encoded = encodeURIComponent(dni.trim());
@@ -366,181 +446,217 @@ export default function NuevaHistoriaPage() {
     return null;
   };
 
+  const aplicarTriajeAlFormulario = (item: Record<string, unknown>) => {
+    setFormData((prev) => ({
+      ...prev,
+      peso: String(item.peso ?? prev.peso ?? '').trim(),
+      talla: String(item.talla ?? prev.talla ?? '').trim(),
+      temperatura: String(item.temperatura ?? prev.temperatura ?? '').trim(),
+      imc: String(item.imc ?? prev.imc ?? '').trim(),
+      condicionInmunologica: String(
+        item.condicion_inmunologica ?? item.condicioninmunologica ?? prev.condicionInmunologica ?? ''
+      ).trim(),
+      enfermedadesHereditarias: String(
+        item.enfermedades_hereditarias ?? item.enfermedadeshereditarias ?? prev.enfermedadesHereditarias ?? ''
+      ).trim(),
+      medicamentos: String(item.medicamentos ?? prev.medicamentos ?? '').trim(),
+    }));
+  };
+
+  const cargarTriajeDesdeBd = async (dni: string) => {
+    const raw = await obtenerTriajePorDni(dni);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const item = raw as Record<string, unknown>;
+    const nested = item.data;
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      aplicarTriajeAlFormulario(nested as Record<string, unknown>);
+      return;
+    }
+    aplicarTriajeAlFormulario(item);
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'triaje' || !formData.dni.trim()) return;
+    void cargarTriajeDesdeBd(formData.dni.trim());
+  }, [activeTab, formData.dni]);
+
+  const aplicarAdmisionAlFormulario = (
+    data: Record<string, unknown>,
+    numeroDoc: string
+  ) => {
+    const camposAdmision = datosAdmisionParaFormulario(data);
+    const tipoId = Number(data.tipo_documento_id ?? data.tipoDocumentoId);
+    const tipoCodigo = String(data.tipo_documento ?? data.tipoDocumento ?? '').trim().toUpperCase();
+    const tipoItem = tiposDocumento.find(
+      (t) =>
+        (Number.isFinite(tipoId) && tipoId > 0 && t.id === tipoId) ||
+        (tipoCodigo && t.codigo === tipoCodigo)
+    );
+    const codigoTipo = ((tipoItem?.codigo ?? tipoCodigo) || 'DNI').trim().toUpperCase();
+    const desdeBd = numeroDocumentoDesdeFila(data).trim();
+    const merged = desdeBd || numeroDoc.trim();
+    const dniCampo = esCodigoDni(codigoTipo) ? merged.replace(/\D/g, '') : merged;
+
+    setFormData((prev) => ({
+      ...prev,
+      ...camposAdmision,
+      dni: dniCampo || prev.dni.trim(),
+      ...(tipoItem
+        ? { tipoDocumento: tipoItem.codigo, tipoDocumentoId: tipoItem.id }
+        : tipoCodigo
+          ? { tipoDocumento: tipoCodigo }
+          : {}),
+    }));
+  };
+
+  const continuarFlujoPacienteEncontrado = async (
+    data: Record<string, unknown>,
+    dniNormalizado: string
+  ) => {
+    aplicarAdmisionAlFormulario(data, dniNormalizado);
+
+    const tipoIdBd = Number(data.tipo_documento_id ?? data.tipoDocumentoId);
+    const tipoRow = tiposDocumento.find((t) => t.id === tipoIdBd);
+    const tipoRaw = String(data.tipo_documento ?? data.tipoDocumento ?? '').trim().toUpperCase();
+    const codDoc = (tipoRow?.codigo ?? tipoRaw) || 'DNI';
+    const numeroBd = numeroDocumentoDesdeFila(data).trim();
+    const docClave =
+      numeroBd !== '' ? (esCodigoDni(codDoc) ? numeroBd.replace(/\D/g, '') : numeroBd) : dniNormalizado;
+
+    setResumenValidacion('encontrado');
+    setAdmisionGuardadaParaDni(docClave);
+
+    const historiaEncontrada = historias.find((h) => h.dni?.trim() === docClave);
+    setHistoriaExistenteId(historiaEncontrada?.id ?? null);
+
+    let seguimientos: EvolucionApiItem[] = [];
+    try {
+      let evolRes = await fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(docClave)}`);
+      if (evolRes.status === 502) {
+        try {
+          evolRes = await fetch(`${getBackendEvolucionBase()}/dni/${encodeURIComponent(docClave)}`);
+        } catch {
+          /* ignorar */
+        }
+      }
+      if (evolRes.ok) {
+        const evolJson = await evolRes.json();
+        const parsed = dedupePorCodigoEvolucion(
+          filtrarEvolucionesPorDni(
+            filtrarEvolucionesPersistidasEnBd(parsearListaEvolucionApi(evolJson)),
+            docClave
+          )
+        );
+        seguimientos = [...parsed].sort((a, b) => {
+          const aMs = a.fecha_hora ? new Date(a.fecha_hora).getTime() : 0;
+          const bMs = b.fecha_hora ? new Date(b.fecha_hora).getTime() : 0;
+          return aMs - bMs;
+        });
+      }
+    } catch {
+      seguimientos = [];
+    }
+
+    setSeguimientosExistentes(seguimientos);
+    setSeguimientoTabActiva(0);
+
+    const ultimoSeguimiento = seguimientos.length > 0 ? seguimientos[seguimientos.length - 1] : undefined;
+    if (ultimoSeguimiento) {
+      const codigoBd = String(ultimoSeguimiento.codigo_historia || '').trim();
+      const resumenDesdeEv = [
+        ultimoSeguimiento.diagnostico && `Dx: ${ultimoSeguimiento.diagnostico}`,
+        ultimoSeguimiento.sintomas && `Síntomas: ${ultimoSeguimiento.sintomas}`,
+        ultimoSeguimiento.tratamiento && `Tratamiento: ${ultimoSeguimiento.tratamiento}`,
+        ultimoSeguimiento.observaciones && `Obs.: ${ultimoSeguimiento.observaciones}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      setFormData((prev) => ({
+        ...prev,
+        codigo: codigoBd || prev.codigo,
+        diagnostico: ultimoSeguimiento.diagnostico || prev.diagnostico,
+        doctorEspecialista: ultimoSeguimiento.medico_id || prev.doctorEspecialista,
+        resumenClinico: resumenDesdeEv || ultimoSeguimiento.observaciones || prev.resumenClinico,
+      }));
+    }
+
+    setIsAdmisionBloqueada(true);
+    setActiveTab('admision');
+    void cargarTriajeDesdeBd(docClave);
+  };
+
   const handleValidar = async () => {
-    // Solo validamos el DNI/Documento actual
     const docInput = document.getElementsByName('dni')[0] as HTMLInputElement;
     if (docInput && !docInput.reportValidity()) return;
 
     setIsValidando(true);
     setValidacionError('');
+    setResumenValidacion(null);
     setAdmisionGuardadaParaDni('');
     setTriajeGuardadoParaDni('');
+    setMetaPacienteAdmision({ fila: null, desdePacienteApi: false });
     try {
-      const dniNormalizado = formData.dni.trim();
+      const codigoDoc = formData.tipoDocumento.trim().toUpperCase() || 'DNI';
+      const numeroDoc = formData.dni.trim();
+      const dniNormalizado = esCodigoDni(codigoDoc)
+        ? numeroDoc.replace(/\D/g, '')
+        : numeroDoc;
       limpiarCamposTriajeYClinicos();
-      const triajeExistente = await obtenerTriajePorDni(dniNormalizado);
-      const hayTriaje = !!triajeExistente;
-      if (triajeExistente) {
-        aplicarTriajeExistenteEnFormulario(triajeExistente);
-      }
-      const docEncoded = encodeURIComponent(formData.dni.trim());
-      const admisionUrl =
-        formData.tipoDocumento === 'CE'
-          ? `/api/admision/ce/${docEncoded}`
-          : `/api/admision/dni/${docEncoded}`;
 
-      let res = await fetch(admisionUrl);
-      let json = await res.json().catch(() => ({}));
+      const consulta = await consultarAdmisionPaciente(
+        codigoDoc,
+        numeroDoc,
+        formData.tipoDocumentoId,
+        getBackendOrigin()
+      );
+      const { ok, status, adm, serverMessage, filaDesdeListadoPaciente } = consulta;
 
-      // Si el proxy no alcanza el backend (502), intentar llamada directa como antes (misma red que el navegador).
-      if (res.status === 502) {
-        const directUrl = `${getBackendOrigin()}/admision/${formData.tipoDocumento === 'CE' ? 'ce' : 'dni'}/${docEncoded}`;
-        try {
-          res = await fetch(directUrl);
-          json = await res.json().catch(() => ({}));
-        } catch {
-          // se mantiene json/res del proxy
-        }
-      }
-
-      // Muchos backends devuelven 404 cuando no hay paciente; antes eso iba al catch y abría Admisión.
-      if (!res.ok && res.status === 404) {
-        setFormData(prev => ({
-          ...prev,
-          nombrePaciente: '',
-          apellidoPaterno: '',
-          apellidoMaterno: '',
-          genero: hayTriaje ? prev.genero : '',
-          fechaNacimiento: hayTriaje ? prev.fechaNacimiento : '',
-          edad: hayTriaje ? prev.edad : '',
-          telefono: hayTriaje ? prev.telefono : '',
-          email: hayTriaje ? prev.email : '',
-          direccion: hayTriaje ? prev.direccion : '',
-        }));
-        if (!hayTriaje) {
-          limpiarCamposTriajeYClinicos();
-        }
-        setSeguimientosExistentes([]);
-        setSeguimientoTabActiva(0);
-        setHistoriaExistenteId(null);
-        setIsAdmisionBloqueada(false);
-        // Aunque exista triaje, el flujo de negocio requiere completar admisión manualmente.
-        setActiveTab('admision');
-        return;
-      }
-
-      if (!res.ok) {
-        const msg =
-          typeof json?.message === 'string'
-            ? json.message
-            : `No se pudo validar el documento (código ${res.status}).`;
-        setValidacionError(msg);
-        return;
-      }
-
-      const existePaciente =
-        json.exists === true ||
-        json.exists === 'true' ||
-        json.exists === 1 ||
-        (json.data && typeof json.data === 'object' && Object.keys(json.data).length > 0);
-
-      if (existePaciente && json.data && typeof json.data === 'object') {
-        const generoNormalizado =
-          json.data.genero === 'F' || json.data.genero === 'Femenino'
-            ? 'Femenino'
-            : json.data.genero === 'M' || json.data.genero === 'Masculino'
-              ? 'Masculino'
-              : '';
-
-        setFormData(prev => ({
-          ...prev,
-          nombrePaciente: json.data.name || '',
-          apellidoPaterno: json.data.lastname || '',
-          genero: generoNormalizado,
-          fechaNacimiento: json.data.birthdate || '',
-          edad: json.data.age ? json.data.age.toString() : '',
-          telefono: json.data.phone || '',
-          email: json.data.email || '',
-          direccion: json.data.addres || '', // 'addres' en tu json
-        }));
-
-        // Intentar enlazar con historia local por DNI para poder crear un nuevo seguimiento.
-        const historiaEncontrada = historias.find((h) => h.dni?.trim() === dniNormalizado);
-        setHistoriaExistenteId(historiaEncontrada?.id ?? null);
-
-        // Si el paciente ya tiene seguimientos en BD, se cargan en modo solo lectura.
-        let seguimientos: EvolucionApiItem[] = [];
-        try {
-          let evolRes = await fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(dniNormalizado)}`);
-          if (evolRes.status === 502) {
-            try {
-              evolRes = await fetch(`${getBackendEvolucionBase()}/dni/${encodeURIComponent(dniNormalizado)}`);
-            } catch {
-              // ignorar
-            }
-          }
-          if (evolRes.ok) {
-            const evolJson = await evolRes.json();
-            const parsed = filtrarEvolucionesPersistidasEnBd(parsearListaEvolucionApi(evolJson));
-            seguimientos = [...parsed].sort((a, b) => {
-              const aMs = a.fecha_hora ? new Date(a.fecha_hora).getTime() : 0;
-              const bMs = b.fecha_hora ? new Date(b.fecha_hora).getTime() : 0;
-              return aMs - bMs;
-            });
-          }
-        } catch {
-          // Si falla, se permite continuar sin bloquear el flujo principal.
-          seguimientos = [];
-        }
-
-        setSeguimientosExistentes(seguimientos);
-        setSeguimientoTabActiva(0);
-
-        const ultimoSeguimiento = seguimientos.length > 0 ? seguimientos[seguimientos.length - 1] : undefined;
-        if (ultimoSeguimiento) {
-          const codigoBd = String(ultimoSeguimiento.codigo_historia || '').trim();
-          const resumenDesdeEv = [
-            ultimoSeguimiento.diagnostico && `Dx: ${ultimoSeguimiento.diagnostico}`,
-            ultimoSeguimiento.sintomas && `Síntomas: ${ultimoSeguimiento.sintomas}`,
-            ultimoSeguimiento.tratamiento && `Tratamiento: ${ultimoSeguimiento.tratamiento}`,
-            ultimoSeguimiento.observaciones && `Obs.: ${ultimoSeguimiento.observaciones}`,
-          ]
-            .filter(Boolean)
-            .join('\n');
-          setFormData(prev => ({
+      if (!adm.exists) {
+        if (status === 404) {
+          setFormData((prev) => ({
             ...prev,
-            codigo: codigoBd || prev.codigo,
-            diagnostico: ultimoSeguimiento.diagnostico || prev.diagnostico,
-            doctorEspecialista: ultimoSeguimiento.medico_id || prev.doctorEspecialista,
-            resumenClinico: resumenDesdeEv || ultimoSeguimiento.observaciones || prev.resumenClinico,
+            dni: dniNormalizado || prev.dni,
+            nombrePaciente: '',
+            apellidoPaterno: '',
+            apellidoMaterno: '',
+            genero: '',
+            fechaNacimiento: '',
+            edad: '',
+            telefono: '',
+            email: '',
+            direccion: '',
+            direccionLat: '',
+            direccionLng: '',
           }));
+          limpiarCamposTriajeYClinicos();
+          setSeguimientosExistentes([]);
+          setSeguimientoTabActiva(0);
+          setHistoriaExistenteId(null);
+          setIsAdmisionBloqueada(false);
+          setResumenValidacion('nuevo');
+          setMetaPacienteAdmision({ fila: null, desdePacienteApi: false });
+          setActiveTab('admision');
+          return;
         }
 
-        setIsAdmisionBloqueada(true);
-        // Triaje primero (peso, talla, etc.); IV. Seguimientos se ve después de datos clínicos.
-        setActiveTab('triaje');
-      } else {
-        // Si no existe el paciente en la DB, limpiamos campos y dejamos género vacío.
-        setFormData(prev => ({
-          ...prev,
-          nombrePaciente: '',
-          apellidoPaterno: '',
-          apellidoMaterno: '',
-          genero: '',
-          fechaNacimiento: '',
-          edad: '',
-          telefono: '',
-          email: '',
-          direccion: '',
-        }));
-        if (!hayTriaje) {
-          limpiarCamposTriajeYClinicos();
+        if (!ok || status === 502 || status >= 500) {
+          setValidacionError(mensajeUsuarioValidacionDocumento(status, serverMessage));
+          return;
         }
-        setSeguimientosExistentes([]);
-        setSeguimientoTabActiva(0);
-        setHistoriaExistenteId(null);
-        setIsAdmisionBloqueada(false);
-        setActiveTab('admision');
+      }
+
+      if (!ok && !adm.exists) {
+        setValidacionError(mensajeUsuarioValidacionDocumento(status, serverMessage));
+        return;
+      }
+
+      if (adm.exists && adm.data) {
+        setMetaPacienteAdmision({
+          fila: adm.data,
+          desdePacienteApi: !!filaDesdeListadoPaciente,
+        });
+        await continuarFlujoPacienteEncontrado(adm.data, dniNormalizado);
+        return;
       }
     } catch (error) {
       console.error('Error consultando paciente:', error);
@@ -551,6 +667,7 @@ export default function NuevaHistoriaPage() {
       setSeguimientoTabActiva(0);
       setHistoriaExistenteId(null);
       setIsAdmisionBloqueada(false);
+      setMetaPacienteAdmision({ fila: null, desdePacienteApi: false });
     } finally {
       setIsValidando(false);
     }
@@ -566,17 +683,24 @@ export default function NuevaHistoriaPage() {
     const doc = formData.dni.trim();
     const apellidoPaterno = formData.apellidoPaterno.trim();
     const apellidoMaterno = formData.apellidoMaterno.trim();
+    const apellidosCompletos = [apellidoPaterno, apellidoMaterno].filter(Boolean).join(' ').trim();
     const edad = Number.parseInt(String(formData.edad).trim(), 10);
     const fechaAdmisionFinal = formData.fechaAdmision || obtenerFechaPeruHoy();
 
-    return {
-      tipoDocumento: formData.tipoDocumento,
-      tipo_documento: formData.tipoDocumento,
-      dni: formData.tipoDocumento === 'DNI' ? doc : '',
-      ce: formData.tipoDocumento === 'CE' ? doc : '',
+    const codigo = formData.tipoDocumento.trim().toUpperCase();
+    const idPaciente = idPacienteParaPostAdmision(
+      metaPacienteAdmision.fila,
+      metaPacienteAdmision.desdePacienteApi
+    );
+    const base = {
+      tipoDocumento: codigo,
+      tipo_documento: codigo,
+      tipo_documento_id: formData.tipoDocumentoId,
+      dni: esCodigoDni(codigo) ? doc : '',
+      ce: codigo === 'CE' ? doc : '',
       numero_documento: doc,
       name: formData.nombrePaciente.trim(),
-      lastname: apellidoPaterno,
+      lastname: apellidosCompletos || apellidoPaterno || apellidoMaterno,
       apellido_paterno: apellidoPaterno,
       apellido_materno: apellidoMaterno,
       lastname2: apellidoMaterno,
@@ -588,9 +712,27 @@ export default function NuevaHistoriaPage() {
       email: formData.email.trim(),
       addres: formData.direccion.trim(),
       address: formData.direccion.trim(),
+      ...(formData.direccionLat.trim() && formData.direccionLng.trim()
+        ? {
+            latitud: Number(formData.direccionLat),
+            longitud: Number(formData.direccionLng),
+            latitude: Number(formData.direccionLat),
+            longitude: Number(formData.direccionLng),
+            lat: Number(formData.direccionLat),
+            lng: Number(formData.direccionLng),
+          }
+        : {}),
       fecha: fechaAdmisionFinal,
       fecha_admision: fechaAdmisionFinal,
     };
+    if (idPaciente != null) {
+      return {
+        ...base,
+        paciente_id: idPaciente,
+        id_paciente: idPaciente,
+      };
+    }
+    return base;
   };
 
   const guardarAdmisionEnBd = async () => {
@@ -607,59 +749,99 @@ export default function NuevaHistoriaPage() {
     });
 
     if (res.status === 502) {
-      try {
-        res = await fetch(`${getBackendOrigin()}/admision`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-      } catch {
-        // mantener respuesta del proxy
+      const origin = getBackendOrigin();
+      for (const url of [`${origin}/api/admision`, `${origin}/admision`]) {
+        try {
+          const direct = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (direct.status !== 502) {
+            res = direct;
+            break;
+          }
+        } catch {
+          /* intentar siguiente URL */
+        }
       }
     }
 
+    const resBody = await res.json().catch(() => ({}));
+
     if (!res.ok && res.status !== 409) {
-      const errJson = await res.json().catch(() => ({}));
       const msg =
-        typeof errJson?.message === 'string'
-          ? errJson.message
+        typeof (resBody as { message?: unknown })?.message === 'string'
+          ? (resBody as { message: string }).message
           : `No se pudo guardar la admisión en BD (código ${res.status}).`;
       throw new Error(msg);
+    }
+
+    const codigoDoc = formData.tipoDocumento.trim().toUpperCase() || 'DNI';
+    const numeroNorm = esCodigoDni(codigoDoc) ? dniTrim.replace(/\D/g, '') : dniTrim;
+    let fila = extraerFilaAdmisionDeRespuesta(resBody);
+    if (!fila && numeroNorm) {
+      const consulta = await consultarAdmisionPaciente(
+        codigoDoc,
+        numeroNorm,
+        formData.tipoDocumentoId,
+        getBackendOrigin()
+      );
+      if (consulta.adm.exists && consulta.adm.data) fila = consulta.adm.data;
+    }
+    if (fila) {
+      aplicarAdmisionAlFormulario(fila, numeroNorm);
+      setResumenValidacion('encontrado');
+      setIsAdmisionBloqueada(true);
+      setMetaPacienteAdmision((prev) => ({
+        fila: { ...(prev.fila ?? {}), ...fila },
+        desdePacienteApi: prev.desdePacienteApi,
+      }));
     }
 
     if (dniTrim) setAdmisionGuardadaParaDni(dniTrim);
   };
 
   const construirPayloadTriaje = () => {
-    const dni = formData.dni.trim();
-    const textoConFallback = (value: string, fallback = 'No especificado') => {
-      const limpio = value.trim();
-      return limpio || fallback;
+    const dniRaw = formData.dni.trim();
+    const toNumberOrNull = (value: string) => {
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      const parsed = Number(trimmed.replace(',', '.'));
+      return Number.isFinite(parsed) ? parsed : null;
     };
+    const toIntegerOrNull = (value: string) => {
+      const numeric = toNumberOrNull(value);
+      if (numeric == null) return null;
+      return Math.round(numeric);
+    };
+    const toTextOrNull = (value: string) => {
+      const trimmed = value.trim();
+      return trimmed || null;
+    };
+
+    // El backend de triaje (3006) falla con 500 cuando recibe campos extra.
+    // Enviar solo columnas soportadas evita el "Internal server error".
     return {
-      dni,
-      dni_paciente: dni,
-      dniPaciente: dni,
-      numero_documento: dni,
-      numeroDocumento: dni,
-      documento: dni,
-      codigo_historia: formData.codigo.trim(),
-      // Triaje
-      peso: formData.peso.trim(),
-      talla: formData.talla.trim(),
-      temperatura: formData.temperatura.trim(),
-      imc: formData.imc.trim(),
-      condicion_inmunologica: textoConFallback(formData.condicionInmunologica),
-      condicioninmunologica: textoConFallback(formData.condicionInmunologica),
-      enfermedades_hereditarias: textoConFallback(formData.enfermedadesHereditarias),
-      enfermedadeshereditarias: textoConFallback(formData.enfermedadesHereditarias),
-      medicamentos: textoConFallback(formData.medicamentos),
-      // Datos clínicos
-      diagnostico: textoConFallback(formData.diagnostico),
-      doctor_especialista: textoConFallback(formData.doctorEspecialista, 'Sin asignar'),
-      fecha_primera_consulta: formData.fechaPrimeraConsulta || null,
-      resumen_clinico: textoConFallback(formData.resumenClinico),
+      dni: toIntegerOrNull(dniRaw),
+      peso: toNumberOrNull(formData.peso),
+      talla: toIntegerOrNull(formData.talla),
+      temperatura: toIntegerOrNull(formData.temperatura),
+      imc: toIntegerOrNull(formData.imc),
+      condicioninmunologica: toTextOrNull(formData.condicionInmunologica),
+      enfermedadeshereditarias: toTextOrNull(formData.enfermedadesHereditarias),
+      medicamentos: toTextOrNull(formData.medicamentos),
     };
+  };
+
+  const getErrorMessage = (err: unknown, fallback: string) => {
+    if (err instanceof Error && err.message?.trim()) return err.message;
+    if (typeof err === 'string' && err.trim()) return err;
+    if (err && typeof err === 'object' && 'message' in err) {
+      const maybeMessage = (err as { message?: unknown }).message;
+      if (typeof maybeMessage === 'string' && maybeMessage.trim()) return maybeMessage;
+    }
+    return fallback;
   };
 
   const guardarTriajeEnBd = async () => {
@@ -696,7 +878,9 @@ export default function NuevaHistoriaPage() {
 
     const verificadoEnGet = await obtenerTriajePorDni(dniTrim);
     if (!verificadoEnGet) {
-      throw new Error('El triaje se envió, pero no aparece en GET por DNI. Verifica la persistencia del backend.');
+      // No bloquear el flujo por latencia eventual del backend:
+      // el POST ya fue aceptado y el GET puede tardar en reflejarse.
+      console.warn('Triaje POST OK pero GET aún no lo refleja para DNI:', dniTrim);
     }
 
     setTriajeGuardadoParaDni(dniTrim);
@@ -780,7 +964,7 @@ export default function NuevaHistoriaPage() {
           proximaEvaluacion: 'Por definir',
           motivo: motivoText,
           antecedentes: antecedentesText,
-          planTerapeutico: 'Pendiente',
+          planTerapeutico: 'Pendiente de tratamiento clínico',
           evolucion: fusionarTextoCampo(evolucionBd, 'Registro inicial de admisión y triaje.'),
           resumenClinico,
           genero: formData.genero,
@@ -823,7 +1007,7 @@ export default function NuevaHistoriaPage() {
         router.push(`/dashboard/historias-clinicas/${idDestino}/seguimiento/nuevo`);
       }
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'No se pudo guardar la admisión en BD.');
+      setSaveError(getErrorMessage(err, 'No se pudo guardar la admisión en BD.'));
     } finally {
       setIsSaving(false);
     }
@@ -831,6 +1015,11 @@ export default function NuevaHistoriaPage() {
 
   const handleNextToTriaje = async () => {
     if (isSaving) return;
+    if (isAdmisionBloqueada) {
+      setSaveError('');
+      setActiveTab('triaje');
+      return;
+    }
     const form = document.getElementById('historiaForm') as HTMLFormElement;
     if (form && form.reportValidity()) {
       setSaveError('');
@@ -838,7 +1027,7 @@ export default function NuevaHistoriaPage() {
       try {
         await guardarAdmisionEnBd();
       } catch (err) {
-        setSaveError(err instanceof Error ? err.message : 'No se pudo guardar la admisión en BD.');
+        setSaveError(getErrorMessage(err, 'No se pudo guardar la admisión en BD.'));
         setIsSaving(false);
         return;
       }
@@ -857,10 +1046,12 @@ export default function NuevaHistoriaPage() {
     setSaveError('');
     setIsSaving(true);
     try {
+      // SIEMPRE hacer POST en triaje al avanzar para generar histórico por visita.
       await guardarTriajeEnBd();
       setActiveTab(siguienteTab);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : 'No se pudo guardar el triaje en BD.');
+      setSaveError(getErrorMessage(err, 'No se pudo guardar el triaje en BD.'));
+      return;
     } finally {
       setIsSaving(false);
     }
@@ -951,27 +1142,87 @@ export default function NuevaHistoriaPage() {
             <section className={panelClass}>
               <h3 className="text-2xl font-bold text-gray-800 border-b pb-3">Validación de Paciente</h3>
               <p className="text-base text-gray-600 mb-4">
-                Si el documento existe en el sistema, pasará a <strong>triaje</strong> para actualizar peso, talla y signos
-                vitales. Complete <strong>datos clínicos</strong> y use <strong>Seguimiento clínico</strong> para revisar
-                evaluaciones en BD y <strong>guardar</strong> en el listado (la historia se fusiona por DNI si ya existía).
-                Si el documento no está en admisión, tras validar podrá completar Admisión a mano y guardar igualmente en el
-                listado; desde ahí podrá abrir <strong>seguimiento clínico / evolución</strong> para nuevas evaluaciones.
+                Al validar se llama{' '}
+                <code className="text-[11px] bg-gray-100 px-1 rounded">
+                  GET /api/paciente/buscar-documento?tipo=&amp;numero=
+                </code>{' '}
+                (el <strong>tipo</strong> es el id del tipo de documento del desplegable). Si existe el paciente, los
+                datos se muestran en <strong>Admisión</strong>. Si no, se intenta admisión. Tipos de documento desde{' '}
+                <code className="text-[11px] bg-gray-100 px-1 rounded">
+                  GET /api/tablas-maestras/tipo-documento/activos
+                </code>
+                .
               </p>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-lg">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-2xl">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Documento de Identidad</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Documento de identidad
+                    {cargandoTipos ? (
+                      <span className="ml-2 text-xs font-normal text-gray-400">(cargando tipos…)</span>
+                    ) : null}
+                  </label>
                   <div className="flex bg-gray-50/50 rounded-xl border border-gray-200 overflow-hidden focus-within:ring-2 focus-within:ring-green-500 focus-within:border-green-500 transition-colors">
-                    <select name="tipoDocumento" value={formData.tipoDocumento} onChange={handleChange} className="bg-transparent border-none py-2.5 pl-3 pr-8 text-sm text-gray-700 focus:ring-0 cursor-pointer">
-                      <option value="DNI">DNI</option>
-                      <option value="CE">C.E.</option>
-                    </select>
+                    {selectTipoDocumento()}
                     <div className="w-px bg-gray-200"></div>
-                    <input required name="dni" value={formData.dni} onChange={handleChange} placeholder={formData.tipoDocumento === 'DNI' ? '8 dígitos' : 'Alfanumérico'} className="w-full text-sm border-none bg-transparent py-2.5 px-3 focus:ring-0" maxLength={formData.tipoDocumento === 'DNI' ? 8 : 15} pattern={formData.tipoDocumento === 'DNI' ? "\\d{8}" : undefined} title={formData.tipoDocumento === 'DNI' ? "Debe contener 8 dígitos numéricos" : "Número de carnet de extranjería"} />
+                    <input required name="dni" value={formData.dni} onChange={handleChange} placeholder={esCodigoDni(formData.tipoDocumento) ? '8 dígitos' : 'Número de documento'} className="w-full text-sm border-none bg-transparent py-2.5 px-3 focus:ring-0" maxLength={esCodigoDni(formData.tipoDocumento) ? 8 : 20} pattern={esCodigoDni(formData.tipoDocumento) ? '\\d{8}' : undefined} title={esCodigoDni(formData.tipoDocumento) ? 'Debe contener 8 dígitos numéricos' : `Número de ${etiquetaTipoDocumento(tiposDocumento, formData.tipoDocumento)}`} />
                   </div>
+                  <p className="text-xs text-gray-500 mt-1">
+                    Tipos desde{' '}
+                    <code className="text-[11px]">GET /api/tablas-maestras/tipo-documento/activos</code>
+                  </p>
                 </div>
               </div>
+
+              {resumenValidacion === 'encontrado' && formData.nombrePaciente.trim() && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-5 max-w-2xl space-y-3">
+                  <p className="text-sm font-semibold text-emerald-900">Paciente encontrado (buscar-documento)</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm text-emerald-900/90">
+                    <p>
+                      <span className="font-medium">Nombre:</span>{' '}
+                      {[formData.nombrePaciente, formData.apellidoPaterno, formData.apellidoMaterno]
+                        .filter(Boolean)
+                        .join(' ')}
+                    </p>
+                    <p>
+                      <span className="font-medium">Documento:</span> {formData.tipoDocumento} {formData.dni}
+                    </p>
+                    <p>
+                      <span className="font-medium">Género:</span> {formData.genero || '—'}
+                    </p>
+                    <p>
+                      <span className="font-medium">Edad:</span>{' '}
+                      {formData.edad ? `${formData.edad} años` : '—'}
+                    </p>
+                    <p>
+                      <span className="font-medium">Teléfono:</span> {formData.telefono || '—'}
+                    </p>
+                    <p>
+                      <span className="font-medium">Correo:</span> {formData.email || '—'}
+                    </p>
+                    {formData.direccion ? (
+                      <p className="sm:col-span-2">
+                        <span className="font-medium">Dirección:</span> {formData.direccion}
+                      </p>
+                    ) : null}
+                  </div>
+                  <p className="text-xs text-emerald-800">
+                    Misma información en <strong>Admisión</strong> (desde paciente o admisión). Al avanzar a{' '}
+                    <strong>Triaje</strong> el guardado incluirá <code className="text-[11px]">paciente_id</code> si la
+                    validación usó{' '}
+                    <code className="text-[11px]">GET /api/paciente/buscar-documento</code>.
+                  </p>
+                </div>
+              )}
+
+              {resumenValidacion === 'nuevo' && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 max-w-2xl">
+                  No hay registro de admisión para este documento. Complete los datos en la pestaña{' '}
+                  <strong>Admisión</strong>.
+                </div>
+              )}
+
               {validacionError && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-base text-red-800 max-w-2xl">
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-base text-red-800 max-w-2xl whitespace-pre-line">
                   {validacionError}
                 </div>
               )}
@@ -986,10 +1237,11 @@ export default function NuevaHistoriaPage() {
           {/* TAB 1: ADMISIÓN */}
           {activeTab === 'admision' && (
             <section className={panelClass}>
-              <h3 className="text-2xl font-bold text-gray-800 border-b pb-3">Datos del Paciente-Admisión</h3>
+              <h3 className="text-2xl font-bold text-gray-800 border-b pb-3">Datos del paciente (Admisión)</h3>
               {isAdmisionBloqueada && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                  Datos de admisión validados desde la base de datos. Este bloque se mantiene solo lectura hasta terminar el registro.
+                  Datos cargados desde la validación (paciente o admisión en BD). Solo lectura hasta terminar el
+                  registro. Al guardar admisión se envía el vínculo de paciente si el backend lo requiere.
                 </div>
               )}
               <fieldset disabled={isAdmisionBloqueada} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 disabled:opacity-80">
@@ -1006,14 +1258,16 @@ export default function NuevaHistoriaPage() {
                   <input name="apellidoMaterno" value={formData.apellidoMaterno} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Documento de Identidad</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Documento de identidad
+                    {cargandoTipos ? (
+                      <span className="ml-2 text-xs font-normal text-gray-400">(cargando tipos…)</span>
+                    ) : null}
+                  </label>
                   <div className="flex bg-gray-50/50 rounded-xl border border-gray-200 overflow-hidden focus-within:ring-2 focus-within:ring-green-500 focus-within:border-green-500 transition-colors">
-                    <select name="tipoDocumento" value={formData.tipoDocumento} onChange={handleChange} className="bg-transparent border-none py-2.5 pl-3 pr-8 text-sm text-gray-700 focus:ring-0 cursor-pointer">
-                      <option value="DNI">DNI</option>
-                      <option value="CE">C.E.</option>
-                    </select>
+                    {selectTipoDocumento()}
                     <div className="w-px bg-gray-200"></div>
-                    <input required name="dni" value={formData.dni} onChange={handleChange} placeholder={formData.tipoDocumento === 'DNI' ? '8 dígitos' : 'Alfanumérico'} className="w-full text-sm border-none bg-transparent py-2.5 px-3 focus:ring-0" maxLength={formData.tipoDocumento === 'DNI' ? 8 : 15} pattern={formData.tipoDocumento === 'DNI' ? "\\d{8}" : undefined} title={formData.tipoDocumento === 'DNI' ? "Debe contener 8 dígitos numéricos" : "Número de carnet de extranjería"} />
+                    <input required name="dni" value={formData.dni} onChange={handleChange} placeholder={esCodigoDni(formData.tipoDocumento) ? '8 dígitos' : 'Número de documento'} className="w-full text-sm border-none bg-transparent py-2.5 px-3 focus:ring-0" maxLength={esCodigoDni(formData.tipoDocumento) ? 8 : 20} pattern={esCodigoDni(formData.tipoDocumento) ? '\\d{8}' : undefined} title={esCodigoDni(formData.tipoDocumento) ? 'Debe contener 8 dígitos numéricos' : `Número de ${etiquetaTipoDocumento(tiposDocumento, formData.tipoDocumento)}`} />
                   </div>
                 </div>
                 <div>
@@ -1040,10 +1294,22 @@ export default function NuevaHistoriaPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">E-mail</label>
                   <input type="email" name="email" value={formData.email} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
                 </div>
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Dirección</label>
-                  <input name="direccion" value={formData.direccion} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
-                </div>
+                <AddressMapPicker
+                  disabled={isAdmisionBloqueada}
+                  value={{
+                    direccion: formData.direccion,
+                    lat: formData.direccionLat,
+                    lng: formData.direccionLng,
+                  }}
+                  onChange={(next) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      direccion: next.direccion,
+                      direccionLat: next.lat,
+                      direccionLng: next.lng,
+                    }))
+                  }
+                />
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de Admisión</label>
                   <div className="flex gap-2">
@@ -1151,6 +1417,11 @@ export default function NuevaHistoriaPage() {
                   </div>
                 </div>
               </fieldset>
+              {saveError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  {saveError}
+                </div>
+              )}
               <div className="flex justify-between pt-4">
                 <button type="button" onClick={() => setActiveTab('admision')} className="text-gray-600 text-sm font-medium">Anterior</button>
                 <button

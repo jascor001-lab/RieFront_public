@@ -3,7 +3,8 @@
 
 import { useMemo, useState } from 'react';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
-import { citasData, parseFechaDDMMYYYY, fechaHoyPeru, type Cita } from '@/data/citasMock';
+import { useCitasStore } from '@/store/useCitasStore';
+import { parseFechaDDMMYYYY, fechaHoyPeru, type Cita } from '@/data/citasMock';
 
 /* ------------------------------------------------------------------ */
 /* Tipos                                                              */
@@ -84,6 +85,7 @@ const tipoIcons: Record<TipoReporte | 'Todos', string> = {
 export default function ReportesPage() {
   const historias = useHistoriasStore((s) => s.historias);
   const seguimientos = useHistoriasStore((s) => s.seguimientos);
+  const citas = useCitasStore((s) => s.citas);
 
   const [filtroTipo, setFiltroTipo] = useState<'Todos' | TipoReporte>('Todos');
   const [seleccionadoId, setSeleccionadoId] = useState<string | null>(null);
@@ -101,7 +103,7 @@ export default function ReportesPage() {
       registrar(parseFechaDDMMYYYY(h.fechaIngreso));
       registrar(parseFechaDDMMYYYY(h.ultimaActualizacion));
     }
-    for (const c of citasData) {
+    for (const c of citas) {
       registrar(parseFechaDDMMYYYY(c.fecha));
     }
     for (const s of seguimientos) {
@@ -119,7 +121,7 @@ export default function ReportesPage() {
         return { year: Number(yStr), month: Number(mStr) - 1 };
       })
       .sort((a, b) => b.year - a.year || b.month - a.month);
-  }, [historias, seguimientos, hoy]);
+  }, [historias, seguimientos, citas, hoy]);
 
   /* ---------- Cálculos por mes ---------- */
   const metricasPorMes = useMemo(() => {
@@ -162,7 +164,7 @@ export default function ReportesPage() {
       return entry;
     };
 
-    for (const c of citasData) {
+    for (const c of citas) {
       const f = parseFechaDDMMYYYY(c.fecha);
       if (!f) continue;
       const b = bucket(f.getFullYear(), f.getMonth());
@@ -209,7 +211,7 @@ export default function ReportesPage() {
     }
 
     return mapa;
-  }, [historias, seguimientos]);
+  }, [historias, seguimientos, citas]);
 
   /* ---------- Helper: agregado en un rango (para trimestrales) ---------- */
   const metricasEnRango = (inicio: Date, fin: Date) => {
@@ -222,7 +224,7 @@ export default function ReportesPage() {
     let historiasCerradas = 0;
     let seguimientosCount = 0;
 
-    for (const c of citasData) {
+    for (const c of citas) {
       const f = parseFechaDDMMYYYY(c.fecha);
       if (!f || !dentro(f)) continue;
       citasTotales += 1;
@@ -328,7 +330,7 @@ export default function ReportesPage() {
             { label: 'Cancelaciones', value: String(m.citasCanceladas) },
             { label: 'Pacientes atendidos', value: String(m.pacientesAtendidos.size) },
             { label: 'Nuevos ingresos', value: String(m.historiasCreadas) },
-            { label: 'Altas terapéuticas', value: String(m.historiasCerradas) },
+            { label: 'Altas clínicas', value: String(m.historiasCerradas) },
             { label: 'Seguimientos registrados', value: String(m.seguimientosCount) },
           ],
         });

@@ -31,6 +31,35 @@ function strCampo(v: unknown): string | undefined {
   return s.length ? s : undefined;
 }
 
+function anioDesdeTexto(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const m = raw.match(/(?:HC|EV)-(\d{4})-/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) ? n : null;
+}
+
+function normalizarFechaHoraBackend(
+  rawFecha: unknown,
+  codigoHistoria: unknown,
+  idEvolucion: unknown
+): string | undefined {
+  const fecha = strCampo(rawFecha);
+  if (!fecha) return undefined;
+  const m = fecha.match(/^(\d{4})(-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?)$/);
+  if (!m) return fecha;
+
+  const year = Number(m[1]);
+  if (Number.isFinite(year) && year >= 1900) return fecha;
+
+  const inferido =
+    anioDesdeTexto(strCampo(codigoHistoria)) ??
+    anioDesdeTexto(strCampo(idEvolucion)) ??
+    new Date().getFullYear();
+
+  return `${String(inferido).padStart(4, '0')}${m[2]}`;
+}
+
 /** Une `_id` de Mongo u otros alias al campo `id` que usa el front. */
 export function normalizarItemEvolucionApi(raw: unknown): EvolucionApiItem {
   if (!raw || typeof raw !== 'object') return {};
@@ -49,7 +78,7 @@ export function normalizarItemEvolucionApi(raw: unknown): EvolucionApiItem {
     id_evolucion: strCampo(o.id_evolucion),
     codigo_historia: strCampo(o.codigo_historia),
     dni_paciente: strCampo(o.dni_paciente),
-    fecha_hora: strCampo(o.fecha_hora),
+    fecha_hora: normalizarFechaHoraBackend(o.fecha_hora, o.codigo_historia, o.id_evolucion ?? o.id),
     medico_id: strCampo(o.medico_id),
     medico: strCampo(o.medico),
     area_procedencia: strCampo(o.area_procedencia ?? o.areaProcedencia),
@@ -186,10 +215,21 @@ export function renumerarEvolucionesCorrelativoUi(items: EvolucionApiItem[]): Ev
 }
 
 /**
- * Siguiente correlativo: siempre N+1 respecto a la lista ya renumerada (EV-0001…EV-000N).
+ * Siguiente correlativo disponible sin saltos:
+ * si hay huecos (EV-0001, EV-0002, EV-0004) devuelve EV-0003.
+ * si no hay huecos (EV-0001..EV-000N) devuelve EV-(N+1).
  */
 export function siguienteCodigoEvolucionConsecutivo(items: EvolucionApiItem[]): string {
-  return `EV-${String(items.length + 1).padStart(4, '0')}`;
+  const usados = new Set<number>();
+  for (const it of items) {
+    const n = secuenciaDesdeItemEvolucion(it);
+    if (n != null && n > 0) usados.add(n);
+  }
+  let siguiente = 1;
+  while (usados.has(siguiente)) {
+    siguiente += 1;
+  }
+  return `EV-${String(siguiente).padStart(4, '0')}`;
 }
 
 /**

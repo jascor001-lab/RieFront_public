@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
+import AddressMapPicker from '@/components/pacientes/AddressMapPicker';
 
 type TabType = 'admision' | 'triaje' | 'clinicos';
 
@@ -29,6 +30,8 @@ export default function EditarHistoriaPage() {
     telefono: '',
     email: '',
     direccion: '',
+    direccionLat: '',
+    direccionLng: '',
     // Triaje
     peso: '',
     talla: '',
@@ -37,7 +40,6 @@ export default function EditarHistoriaPage() {
     condicionInmunologica: '',
     enfermedadesHereditarias: '',
     medicamentos: '',
-    // Datos Clínicos
     diagnostico: '',
     doctorEspecialista: '', // Guardado como terapeuta
     fechaPrimeraConsulta: new Date().toISOString().split('T')[0],
@@ -101,6 +103,8 @@ export default function EditarHistoriaPage() {
           telefono: historia.telefono || '',
           email: historia.email || '',
           direccion: historia.distrito || '',
+          direccionLat: '',
+          direccionLng: '',
           peso,
           talla,
           temperatura,
@@ -252,10 +256,21 @@ export default function EditarHistoriaPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">E-mail</label>
                   <input type="email" name="email" value={formData.email} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
                 </div>
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Dirección</label>
-                  <input name="direccion" value={formData.direccion} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
-                </div>
+                <AddressMapPicker
+                  value={{
+                    direccion: formData.direccion,
+                    lat: formData.direccionLat,
+                    lng: formData.direccionLng,
+                  }}
+                  onChange={(next) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      direccion: next.direccion,
+                      direccionLat: next.lat,
+                      direccionLng: next.lng,
+                    }))
+                  }
+                />
               </div>
               <div className="flex justify-end pt-4">
                 <button type="button" onClick={() => setActiveTab('triaje')} className="bg-green-600 text-white px-6 py-2 rounded-xl text-sm">Siguiente: Triaje</button>

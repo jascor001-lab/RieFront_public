@@ -183,6 +183,8 @@ export default function CitasPage() {
   const [editando, setEditando] = useState<{ fechaIso: string; hora: string } | null>(null);
 
   const [mostrarNuevaCita, setMostrarNuevaCita] = useState(false);
+  const [errorNuevaCita, setErrorNuevaCita] = useState('');
+  const [dniPendienteHistoria, setDniPendienteHistoria] = useState('');
   const [nuevaCita, setNuevaCita] = useState<NuevaCitaForm>({
     paciente: '',
     dni: '',
@@ -307,12 +309,49 @@ export default function CitasPage() {
       !nuevaCita.hora ||
       !nuevaCita.terapeuta.trim()
     ) {
+      setErrorNuevaCita('Completa todos los campos obligatorios de la cita.');
+      setDniPendienteHistoria('');
       return;
     }
+    setErrorNuevaCita('');
+    setDniPendienteHistoria('');
     const crear = async () => {
+      const dni = nuevaCita.dni.trim();
+      const existePacienteEnBackend = async (): Promise<boolean> => {
+        try {
+          const res = await fetch(`/api/admision/dni/${encodeURIComponent(dni)}`, { method: 'GET', cache: 'no-store' });
+          if (!res.ok) return false;
+          const body = await res.json().catch(() => ({}));
+          const o = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+          const hasData = Boolean(
+            o.data &&
+              typeof o.data === 'object' &&
+              !Array.isArray(o.data) &&
+              Object.keys(o.data as Record<string, unknown>).length > 0
+          );
+          return (
+            o.exists === true ||
+            o.exists === 'true' ||
+            o.exists === 1 ||
+            hasData ||
+            !!String(o.dni ?? o.numero_documento ?? '').trim()
+          );
+        } catch {
+          return false;
+        }
+      };
+
+      if (!(await existePacienteEnBackend())) {
+        setErrorNuevaCita(
+          'El paciente no existe en backend. Primero regístralo en Historias Clínicas y luego agenda la cita.'
+        );
+        setDniPendienteHistoria(dni);
+        return;
+      }
+
       const payload = {
         paciente: nuevaCita.paciente.trim(),
-        dni_paciente: nuevaCita.dni.trim(),
+        dni_paciente: dni,
         area_clinica: nuevaCita.areaClinica.trim(),
         doctor_especialista: nuevaCita.terapeuta.trim(),
         fecha_cita: nuevaCita.fechaIso,
@@ -355,9 +394,11 @@ export default function CitasPage() {
           setSelectedId(nextId);
         }
         setMostrarNuevaCita(false);
+        setErrorNuevaCita('');
+        setDniPendienteHistoria('');
         setNuevaCita({ paciente: '', dni: '', areaClinica: '', fechaIso: '', hora: '', terapeuta: '', notas: '' });
       } catch {
-        // fallback silencioso
+        setErrorNuevaCita('No se pudo registrar la cita. Intenta nuevamente.');
       }
     };
     void crear();
@@ -385,54 +426,101 @@ export default function CitasPage() {
       {mostrarNuevaCita && (
         <div className="bg-white rounded-2xl border border-green-200 shadow-sm p-5 space-y-4 animate-tab-in">
           <h3 className="text-sm font-semibold text-gray-700">Registrar nueva cita (entra como pendiente en cola)</h3>
+          {errorNuevaCita && (
+            <div className="space-y-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {errorNuevaCita}
+              {dniPendienteHistoria && (
+                <div>
+                  <Link
+                    href={`/dashboard/historias-clinicas/nueva?dni=${encodeURIComponent(dniPendienteHistoria)}`}
+                    className="font-semibold text-red-700 underline hover:text-red-900"
+                  >
+                    Ir a Historias Clínicas para registrar DNI {dniPendienteHistoria}
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <input
               placeholder="Paciente"
               value={nuevaCita.paciente}
               onChange={(e) => setNuevaCita({ ...nuevaCita, paciente: e.target.value })}
+              onInput={() => {
+                setErrorNuevaCita('');
+                setDniPendienteHistoria('');
+              }}
               className="rounded-xl border-gray-200 px-3 py-2 text-sm"
             />
             <input
               placeholder="DNI del paciente"
               value={nuevaCita.dni}
               onChange={(e) => setNuevaCita({ ...nuevaCita, dni: e.target.value })}
+              onInput={() => {
+                setErrorNuevaCita('');
+                setDniPendienteHistoria('');
+              }}
               className="rounded-xl border-gray-200 px-3 py-2 text-sm"
             />
             <input
               placeholder="Área clínica / especialidad"
               value={nuevaCita.areaClinica}
               onChange={(e) => setNuevaCita({ ...nuevaCita, areaClinica: e.target.value })}
+              onInput={() => {
+                setErrorNuevaCita('');
+                setDniPendienteHistoria('');
+              }}
               className="rounded-xl border-gray-200 px-3 py-2 text-sm"
             />
             <input
               placeholder="Doctor / especialista"
               value={nuevaCita.terapeuta}
               onChange={(e) => setNuevaCita({ ...nuevaCita, terapeuta: e.target.value })}
+              onInput={() => {
+                setErrorNuevaCita('');
+                setDniPendienteHistoria('');
+              }}
               className="rounded-xl border-gray-200 px-3 py-2 text-sm"
             />
             <input
               type="date"
               value={nuevaCita.fechaIso}
               onChange={(e) => setNuevaCita({ ...nuevaCita, fechaIso: e.target.value })}
+              onInput={() => {
+                setErrorNuevaCita('');
+                setDniPendienteHistoria('');
+              }}
               className="rounded-xl border-gray-200 px-3 py-2 text-sm"
             />
             <input
               type="time"
               value={nuevaCita.hora}
               onChange={(e) => setNuevaCita({ ...nuevaCita, hora: e.target.value })}
+              onInput={() => {
+                setErrorNuevaCita('');
+                setDniPendienteHistoria('');
+              }}
               className="rounded-xl border-gray-200 px-3 py-2 text-sm"
             />
             <input
               placeholder="Notas"
               value={nuevaCita.notas}
               onChange={(e) => setNuevaCita({ ...nuevaCita, notas: e.target.value })}
+              onInput={() => {
+                setErrorNuevaCita('');
+                setDniPendienteHistoria('');
+              }}
               className="rounded-xl border-gray-200 px-3 py-2 text-sm"
             />
           </div>
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setMostrarNuevaCita(false)}
+              onClick={() => {
+                setMostrarNuevaCita(false);
+                setErrorNuevaCita('');
+                setDniPendienteHistoria('');
+              }}
               className="px-4 py-2 rounded-xl text-sm border border-gray-200 bg-white hover:bg-gray-50"
             >
               Cancelar
@@ -463,7 +551,7 @@ export default function CitasPage() {
                 <p className="text-xs text-gray-500 font-medium">{stat.label}</p>
                 <p className={`text-2xl font-bold mt-1 ${stat.textColor}`}>{stat.value}</p>
               </div>
-              <span aria-hidden>
+              <span className="text-2xl">
                 <StatIcon tipo={stat.tipo} />
               </span>
             </div>
@@ -523,21 +611,18 @@ export default function CitasPage() {
 
       {/* Main Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+        {/* Left - Table */}
         <div className="lg:col-span-2">
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-            <div className="px-4 py-3 border-b border-gray-50 flex items-center justify-between">
-              <h3 className="font-semibold text-gray-700 text-sm">Próximas 5 citas</h3>
-              <span className="text-[11px] text-gray-400">Cruzadas con Historias Clínicas</span>
-            </div>
             <table className="w-full text-sm">
               <thead className="bg-gray-50/80">
                 <tr className="text-gray-500 text-xs uppercase tracking-wider">
                   <th className="p-4 text-left font-medium">Paciente</th>
-                  <th className="p-4 text-left font-medium">DNI</th>
+                  <th className="p-4 text-left font-medium">Especialidad</th>
                   <th className="p-4 text-left font-medium">Fecha</th>
                   <th className="p-4 text-left font-medium">Hora</th>
                   <th className="p-4 text-left font-medium">Estado</th>
-                  <th className="p-4 text-left font-medium">Turno</th>
                   <th className="p-4 text-left font-medium">Acción</th>
                 </tr>
               </thead>
@@ -652,12 +737,16 @@ export default function CitasPage() {
                     </div>
                   </div>
                   <div>
+                    <p className="text-xs text-gray-400 mb-1">Especialidad</p>
+                    <p className="text-sm font-medium text-gray-700">{selectedCita.areaClinica}</p>
+                  </div>
+                  <div>
                     <p className="text-xs text-gray-400 mb-1">Doctor/Especialista</p>
                     <p className="text-sm font-medium text-gray-700">{selectedCita.terapeuta}</p>
                   </div>
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Notas</p>
-                    <p className="text-sm text-gray-600">{selectedCita.notas || '—'}</p>
+                    <p className="text-sm text-gray-600">{selectedCita.notas}</p>
                   </div>
                 </div>
 

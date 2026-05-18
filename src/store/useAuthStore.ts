@@ -40,6 +40,8 @@ interface AuthState {
   isLoading: boolean;
   error: string | null;
   login: (credentials: LoginRequest) => Promise<boolean>;
+  /** Acceso desde pantalla principal sin credenciales (ingreso externo en otra ruta). */
+  enterSession: () => void;
   logout: () => void;
   clearError: () => void;
 }
@@ -109,6 +111,21 @@ export const useAuthStore = create<AuthState>((set) => ({
       });
       return false;
     }
+  },
+
+  enterSession: () => {
+    const defaultUser = LOCAL_USERS[0]?.user ?? {
+      name: 'Personal',
+      lastname: 'MoliRie',
+      age: 0,
+      area: 'Clinica',
+    };
+    set({
+      user: defaultUser,
+      isAuthenticated: true,
+      isLoading: false,
+      error: null,
+    });
   },
 
   logout: () => {
