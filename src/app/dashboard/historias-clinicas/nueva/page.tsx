@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useCitasStore } from '@/store/useCitasStore';
-import { getBackendOrigin, getBackendEvolucionBase, getBackendTriajeBase } from '@/lib/backendOrigin';
 import {
   type TipoDocumentoItem,
   parseTiposDocumentoApi,
@@ -238,14 +237,7 @@ export default function NuevaHistoriaPage() {
     let cancelled = false;
     (async () => {
       try {
-        let evolRes = await fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(dni)}`);
-        if (evolRes.status === 502) {
-          try {
-            evolRes = await fetch(`${getBackendEvolucionBase()}/dni/${encodeURIComponent(dni)}`);
-          } catch {
-            /* vacío */
-          }
-        }
+        const evolRes = await fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(dni)}`);
         if (!evolRes.ok || cancelled) return;
         const evolJson = await evolRes.json();
         const fromApi = filtrarEvolucionesPorDni(
@@ -424,12 +416,8 @@ export default function NuevaHistoriaPage() {
     const encoded = encodeURIComponent(dni.trim());
     const targets = [
       `/api/triaje?dni=${encoded}`,
-        `/api/triaje`,
+      `/api/triaje`,
       `/api/triaje/dni/${encoded}`,
-      `${getBackendTriajeBase().replace(/\/+$/g, '')}/dni/${encoded}`,
-      `${getBackendTriajeBase().replace(/\/+$/g, '')}/${encoded}`,
-      `${getBackendTriajeBase().replace(/\/+$/g, '')}?dni=${encoded}`,
-      `${getBackendTriajeBase().replace(/\/+$/g, '')}`,
     ];
 
     for (const url of targets) {
@@ -531,14 +519,7 @@ export default function NuevaHistoriaPage() {
 
     let seguimientos: EvolucionApiItem[] = [];
     try {
-      let evolRes = await fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(docClave)}`);
-      if (evolRes.status === 502) {
-        try {
-          evolRes = await fetch(`${getBackendEvolucionBase()}/dni/${encodeURIComponent(docClave)}`);
-        } catch {
-          /* ignorar */
-        }
-      }
+      const evolRes = await fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(docClave)}`);
       if (evolRes.ok) {
         const evolJson = await evolRes.json();
         const parsed = dedupePorCodigoEvolucion(
@@ -606,8 +587,7 @@ export default function NuevaHistoriaPage() {
       const consulta = await consultarAdmisionPaciente(
         codigoDoc,
         numeroDoc,
-        formData.tipoDocumentoId,
-        getBackendOrigin()
+        formData.tipoDocumentoId
       );
       const { ok, status, adm, serverMessage, filaDesdeListadoPaciente } = consulta;
 
@@ -742,30 +722,11 @@ export default function NuevaHistoriaPage() {
     if (dniTrim && admisionGuardadaParaDni === dniTrim) return;
 
     const payload = construirPayloadAdmision();
-    let res = await fetch('/api/admision', {
+    const res = await fetch('/api/admision', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-
-    if (res.status === 502) {
-      const origin = getBackendOrigin();
-      for (const url of [`${origin}/api/admision`, `${origin}/admision`]) {
-        try {
-          const direct = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          if (direct.status !== 502) {
-            res = direct;
-            break;
-          }
-        } catch {
-          /* intentar siguiente URL */
-        }
-      }
-    }
 
     const resBody = await res.json().catch(() => ({}));
 
@@ -784,8 +745,7 @@ export default function NuevaHistoriaPage() {
       const consulta = await consultarAdmisionPaciente(
         codigoDoc,
         numeroNorm,
-        formData.tipoDocumentoId,
-        getBackendOrigin()
+        formData.tipoDocumentoId
       );
       if (consulta.adm.exists && consulta.adm.data) fila = consulta.adm.data;
     }
@@ -849,23 +809,11 @@ export default function NuevaHistoriaPage() {
     if (!dniTrim) return;
 
     const payload = construirPayloadTriaje();
-    let res = await fetch('/api/triaje', {
+    const res = await fetch('/api/triaje', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-
-    if (res.status === 502) {
-      try {
-        res = await fetch(getBackendTriajeBase(), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-      } catch {
-        // mantener respuesta del proxy
-      }
-    }
 
     if (!res.ok && res.status !== 409) {
       const errJson = await res.json().catch(() => ({}));

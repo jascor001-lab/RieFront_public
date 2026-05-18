@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useHistoriasStore, HistoriaClinica } from '@/store/useHistoriasStore';
-import { getBackendEvolucionBase } from '@/lib/backendOrigin';
 import {
   parsearListaEvolucionApi,
   filtrarEvolucionesPersistidasEnBd,
@@ -197,14 +196,7 @@ export default function HistoriasClinicasPage() {
 
     (async () => {
       try {
-        let res = await fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(dni)}`);
-        if (res.status === 502) {
-          try {
-            res = await fetch(`${getBackendEvolucionBase()}/dni/${encodeURIComponent(dni)}`);
-          } catch {
-            /* fallback vacío */
-          }
-        }
+        const res = await fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(dni)}`);
         if (!res.ok) {
           if (!cancelado) setEvoluciones([]);
           return;

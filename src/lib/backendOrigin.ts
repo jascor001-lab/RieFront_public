@@ -1,76 +1,50 @@
+import 'server-only';
+
 /**
- * URL base del backend (sin barra final).
- * Configura en `.env.local`: NEXT_PUBLIC_BACKEND_ORIGIN=http://192.168.7.206:3006
+ * URL base del backend (sin barra final). Solo servidor — no va al bundle del navegador.
+ * Define en `.env.local`: BACKEND_ORIGIN (ver `.env.example`).
  */
 export function getBackendOrigin(): string {
-  const fromEnv =
-    typeof process !== 'undefined'
-      ? process.env.NEXT_PUBLIC_BACKEND_ORIGIN?.trim()
-      : undefined;
-  const fallback = 'http://192.168.3.19:3006';
-  return (fromEnv || fallback).replace(/\/+$/g, '');
+  const fromEnv = process.env.BACKEND_ORIGIN?.trim();
+  const devFallback =
+    process.env.NODE_ENV === 'development' ? 'http://localhost:3006' : '';
+  return (fromEnv || devFallback).replace(/\/+$/g, '');
 }
 
 /**
  * Prefijo de la API de evolución/seguimiento (sin slashes).
- * Si en Postman el GET/POST es otro path (ej. `seguimiento-clinico`), define:
- * NEXT_PUBLIC_BACKEND_EVOLUCION_PATH=seguimiento-clinico
+ * Opcional: BACKEND_EVOLUCION_PATH en `.env.local`
  */
 export function getBackendEvolucionBase(): string {
-  const raw =
-    typeof process !== 'undefined'
-      ? process.env.NEXT_PUBLIC_BACKEND_EVOLUCION_PATH?.trim()
-      : undefined;
+  const raw = process.env.BACKEND_EVOLUCION_PATH?.trim();
   const segment = (raw || 'evolucion-clinica').replace(/^\/+|\/+$/g, '');
   return `${getBackendOrigin()}/${segment}`;
 }
 
-/**
- * Prefijo de la API de triaje (sin slashes).
- * Si en backend el path es distinto, define:
- * NEXT_PUBLIC_BACKEND_TRIAJE_PATH=tu-path
- */
+/** Prefijo de la API de triaje (sin slashes). */
 export function getBackendTriajeBase(): string {
-  const raw =
-    typeof process !== 'undefined'
-      ? process.env.NEXT_PUBLIC_BACKEND_TRIAJE_PATH?.trim()
-      : undefined;
+  const raw = process.env.BACKEND_TRIAJE_PATH?.trim();
   const segment = (raw || 'triaje').replace(/^\/+|\/+$/g, '');
   return `${getBackendOrigin()}/${segment}`;
 }
 
-/**
- * Prefijo de la API de médicos (sin slashes).
- * Por defecto `api/medico` (ej. GET http://host:3006/api/medico).
- */
+/** Prefijo de la API de médicos (sin slashes). */
 export function getBackendMedicoBase(): string {
-  const raw =
-    typeof process !== 'undefined'
-      ? process.env.NEXT_PUBLIC_BACKEND_MEDICO_PATH?.trim()
-      : undefined;
+  const raw = process.env.BACKEND_MEDICO_PATH?.trim();
   const segment = (raw || 'api/medico').replace(/^\/+|\/+$/g, '');
   return `${getBackendOrigin()}/${segment}`;
 }
 
-/** GET tablas maestras — tipo de documento (`/api/tablas-maestras/tipo-documento`). */
+/** GET tablas maestras — tipo de documento. */
 export function getBackendTipoDocumentoUrl(): string {
-  const raw =
-    typeof process !== 'undefined'
-      ? process.env.NEXT_PUBLIC_BACKEND_TIPO_DOCUMENTO_PATH?.trim()
-      : undefined;
+  const raw = process.env.BACKEND_TIPO_DOCUMENTO_PATH?.trim();
   const segment = (raw || 'api/tablas-maestras/tipo-documento').replace(/^\/+|\/+$/g, '');
   return `${getBackendOrigin()}/${segment}`;
 }
 
-/**
- * API de pacientes (`/api/paciente`).
- * Ej. GET http://host:3006/api/paciente
- */
+/** API de pacientes (`/api/paciente`). */
 export function getBackendPacienteBase(): string {
-  const raw =
-    typeof process !== 'undefined'
-      ? process.env.NEXT_PUBLIC_BACKEND_PACIENTE_PATH?.trim()
-      : undefined;
+  const raw = process.env.BACKEND_PACIENTE_PATH?.trim();
   const segment = (raw || 'api/paciente').replace(/^\/+|\/+$/g, '');
   return `${getBackendOrigin()}/${segment}`;
 }

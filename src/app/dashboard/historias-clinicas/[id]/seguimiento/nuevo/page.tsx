@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
-import { getBackendEvolucionBase } from '@/lib/backendOrigin';
 import {
   parsearListaEvolucionApi,
   filtrarEvolucionesPersistidasEnBd,
@@ -140,18 +139,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
 
     try {
       const dniEncoded = encodeURIComponent(historia.dni.trim());
-      let response = await fetch(`/api/evolucion-clinica/dni/${dniEncoded}`);
-
-      if (response.status === 502) {
-        try {
-          response = await fetch(`${getBackendEvolucionBase()}/dni/${dniEncoded}`, {
-            method: 'GET',
-            cache: 'no-store',
-          });
-        } catch {
-          // mantener response del proxy
-        }
-      }
+      const response = await fetch(`/api/evolucion-clinica/dni/${dniEncoded}`);
 
       if (!response.ok) {
         setSeguimientoCargado(false);
@@ -288,25 +276,12 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
     };
 
     try {
-      let postTarget = '/api/evolucion-clinica';
-      let res = await fetch(postTarget, {
+      const postTarget = '/api/evolucion-clinica';
+      const res = await fetch(postTarget, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-
-      if (res.status === 502) {
-        try {
-          postTarget = `${getBackendEvolucionBase()}/`;
-          res = await fetch(postTarget, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-        } catch {
-          // mantener res del proxy
-        }
-      }
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));

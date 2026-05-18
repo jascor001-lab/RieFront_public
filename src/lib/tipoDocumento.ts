@@ -73,15 +73,6 @@ export function urlProxyAdmisionPorDocumento(codigo: string, numero: string): st
   return `/api/admision/doc/${segmentoAdmisionPorCodigo(codigo)}/${enc}`;
 }
 
-export function urlDirectaAdmisionPorDocumento(
-  origin: string,
-  codigo: string,
-  numero: string
-): string {
-  const seg = segmentoAdmisionPorCodigo(codigo);
-  return `${origin.replace(/\/+$/g, '')}/admision/${seg}/${encodeURIComponent(numero.trim())}`;
-}
-
 export function normalizarNumeroDocumento(codigo: string, numero: string): string {
   const n = numero.trim();
   return esCodigoDni(codigo) ? n.replace(/\D/g, '') : n;
@@ -501,23 +492,14 @@ async function consultarPacienteDesdeApi(
 export async function consultarAdmisionPaciente(
   codigoDoc: string,
   numeroDoc: string,
-  tipoDocumentoId: number,
-  backendOrigin?: string
+  tipoDocumentoId: number
 ): Promise<ResultadoConsultaAdmision> {
   const desdePaciente = await consultarPacienteDesdeApi(codigoDoc, numeroDoc, tipoDocumentoId);
   if (desdePaciente !== null) return desdePaciente;
 
   const msgAdmision = 'Tiempo de espera agotado al consultar admisión';
   const proxyUrl = urlProxyAdmisionPorDocumento(codigoDoc, numeroDoc);
-  let { ok, status, json } = await fetchJsonBackend(proxyUrl, { method: 'GET' }, msgAdmision);
-
-  if (status === 502 && backendOrigin) {
-    const directUrl = urlDirectaAdmisionPorDocumento(backendOrigin, codigoDoc, numeroDoc);
-    const direct = await fetchJsonBackend(directUrl, { method: 'GET' }, msgAdmision);
-    ok = direct.ok;
-    status = direct.status;
-    json = direct.json;
-  }
+  const { ok, status, json } = await fetchJsonBackend(proxyUrl, { method: 'GET' }, msgAdmision);
 
   const admDoc = normalizarRespuestaAdmision(json);
   if (admDoc.exists && admDoc.data) {

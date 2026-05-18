@@ -18,7 +18,7 @@ export async function GET() {
     return NextResponse.json(responseBody, { status: backendResponse.status });
   } catch (err) {
     const hint =
-      'Compruebe que el backend esté en marcha y que NEXT_PUBLIC_BACKEND_ORIGIN (y si aplica NEXT_PUBLIC_BACKEND_EVOLUCION_PATH) en .env.local apunten al API real; reinicie npm run dev tras cambiar el .env.';
+      'Compruebe que el backend esté en marcha y que BACKEND_ORIGIN (y si aplica BACKEND_EVOLUCION_PATH) en .env.local apunten al API real; reinicie npm run dev tras cambiar el .env.';
     return NextResponse.json(
       {
         message: `No se pudo conectar con el servicio de evolución clínica. ${hint}`,
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
     return NextResponse.json(responseBody, { status: backendResponse.status });
   } catch (err) {
     const hint =
-      'Compruebe que el backend esté en marcha y que NEXT_PUBLIC_BACKEND_ORIGIN (y si aplica NEXT_PUBLIC_BACKEND_EVOLUCION_PATH) en .env.local apunten al API real; reinicie npm run dev tras cambiar el .env.';
+      'Compruebe que el backend esté en marcha y que BACKEND_ORIGIN (y si aplica BACKEND_EVOLUCION_PATH) en .env.local apunten al API real; reinicie npm run dev tras cambiar el .env.';
     return NextResponse.json(
       {
         message: `No se pudo conectar con el servicio de evolución clínica. ${hint}`,

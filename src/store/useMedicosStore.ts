@@ -11,8 +11,6 @@ export type Medico = {
   dni: string;
   cmp: string;
   especialidad: string;
-  fechaNacimiento: string;
-  edad: number;
   telefono: string;
   email: string;
   estado: MedicoEstado;

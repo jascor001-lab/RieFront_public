@@ -133,11 +133,6 @@ export function parseMedicosApi(raw: unknown, actuales: Medico[] = []): Medico[]
 
       const nombres = firstNonEmpty(item.nombre, item.nombres, item.name, existente?.nombres);
       const apellidos = apellidosDesdeApi(item, existente?.apellidos ?? '');
-      const edadRaw = Number.parseInt(
-        firstNonEmpty(item.edad, item.age, existente?.edad),
-        10
-      );
-
       return {
         id,
         backendId,
@@ -153,14 +148,6 @@ export function parseMedicosApi(raw: unknown, actuales: Medico[] = []): Medico[]
           '—'
         ),
         especialidad: firstNonEmpty(item.especialidad, item.specialty, existente?.especialidad, '—'),
-        fechaNacimiento: firstNonEmpty(
-          item.fecha_nacimiento,
-          item.birthdate,
-          item.fechaNacimiento,
-          existente?.fechaNacimiento,
-          '-'
-        ),
-        edad: Number.isFinite(edadRaw) ? edadRaw : (existente?.edad ?? 0),
         telefono: firstNonEmpty(item.telefono, item.phone, existente?.telefono, '-'),
         email: firstNonEmpty(item.correo, item.email, existente?.email, '-'),
         estado: normalizarEstadoMedico(
@@ -197,8 +184,6 @@ export type MedicoFormPayload = {
   dni: string;
   cmp: string;
   especialidad: string;
-  fechaNacimiento: string;
-  edad: number;
   telefono: string;
   email: string;
 };

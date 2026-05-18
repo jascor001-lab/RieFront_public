@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { buildMedicoPostPayload, parseMedicosApi } from '@/lib/backendSync';
-import { getBackendMedicoBase } from '@/lib/backendOrigin';
 import { useMedicosStore, type Medico, type MedicoEstado } from '@/store/useMedicosStore';
 
 type NuevoMedicoForm = {
@@ -12,8 +11,6 @@ type NuevoMedicoForm = {
   dni: string;
   cmp: string;
   especialidad: string;
-  fechaNacimiento: string;
-  edad: string;
   telefono: string;
   email: string;
 };
@@ -30,22 +27,9 @@ const formInicial: NuevoMedicoForm = {
   dni: '',
   cmp: '',
   especialidad: '',
-  fechaNacimiento: '',
-  edad: '',
   telefono: '',
   email: '',
 };
-
-function calcularEdadDesdeFecha(fechaNacimientoIso: string): number | null {
-  if (!fechaNacimientoIso) return null;
-  const nacimiento = new Date(fechaNacimientoIso);
-  if (Number.isNaN(nacimiento.getTime())) return null;
-  const hoy = new Date();
-  let edad = hoy.getFullYear() - nacimiento.getFullYear();
-  const m = hoy.getMonth() - nacimiento.getMonth();
-  if (m < 0 || (m === 0 && hoy.getDate() < nacimiento.getDate())) edad--;
-  return Math.max(0, edad);
-}
 
 function Field({
   label,
@@ -87,14 +71,7 @@ export default function MedicosPage() {
   const cargarMedicos = useCallback(async () => {
     setCargandoMedicos(true);
     try {
-      let res = await fetch('/api/medico', { method: 'GET', cache: 'no-store' });
-      if (res.status === 502) {
-        try {
-          res = await fetch(getBackendMedicoBase(), { method: 'GET', cache: 'no-store' });
-        } catch {
-          /* mantener respuesta del proxy */
-        }
-      }
+      const res = await fetch('/api/medico', { method: 'GET', cache: 'no-store' });
       if (res.ok) {
         const body = await res.json().catch(() => []);
         setMedicos(parseMedicosApi(body, []));
@@ -128,16 +105,6 @@ export default function MedicosPage() {
     }
   }, [medicosFiltrados, selectedMedico]);
 
-  useEffect(() => {
-    if (!nuevoMedico.fechaNacimiento) return;
-    const edadCalc = calcularEdadDesdeFecha(nuevoMedico.fechaNacimiento);
-    if (edadCalc === null) return;
-    setNuevoMedico((prev) => ({
-      ...prev,
-      edad: prev.edad.trim() ? prev.edad : String(edadCalc),
-    }));
-  }, [nuevoMedico.fechaNacimiento]);
-
   const crearMedico = async () => {
     const nombres = nuevoMedico.nombres.trim();
     const apellidoPaterno = nuevoMedico.apellidoPaterno.trim();
@@ -155,18 +122,12 @@ export default function MedicosPage() {
       return;
     }
 
-    const edadInput = Number.parseInt(nuevoMedico.edad.trim(), 10);
-    const edadCalculada = calcularEdadDesdeFecha(nuevoMedico.fechaNacimiento);
-    const edadFinal = Number.isFinite(edadInput) ? edadInput : (edadCalculada ?? 0);
-
     const datosLocal = {
       nombres,
       apellidos,
       dni,
       cmp,
       especialidad,
-      fechaNacimiento: nuevoMedico.fechaNacimiento || '-',
-      edad: edadFinal,
       telefono: nuevoMedico.telefono.trim() || '-',
       email: nuevoMedico.email.trim() || '-',
       estado: 'Activo' as const,
@@ -179,8 +140,6 @@ export default function MedicosPage() {
       dni,
       cmp,
       especialidad,
-      fechaNacimiento: nuevoMedico.fechaNacimiento,
-      edad: edadFinal,
       telefono: nuevoMedico.telefono.trim(),
       email: nuevoMedico.email.trim(),
     });
@@ -190,23 +149,11 @@ export default function MedicosPage() {
 
     let guardadoEnBd = false;
     try {
-      let res = await fetch('/api/medico', {
+      const res = await fetch('/api/medico', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-
-      if (res.status === 502) {
-        try {
-          res = await fetch(getBackendMedicoBase(), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-        } catch {
-          /* mantener respuesta del proxy */
-        }
-      }
 
       if (res.ok || res.status === 201) {
         guardadoEnBd = true;
@@ -354,22 +301,6 @@ export default function MedicosPage() {
                 placeholder="Ej: Neurología"
               />
             </Field>
-            <Field label="Fecha de nacimiento">
-              <input
-                type="date"
-                className={inputClass}
-                value={nuevoMedico.fechaNacimiento}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, fechaNacimiento: e.target.value })}
-              />
-            </Field>
-            <Field label="Edad">
-              <input
-                className={inputClass}
-                value={nuevoMedico.edad}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, edad: e.target.value })}
-                placeholder="Se calcula con la fecha"
-              />
-            </Field>
             <Field label="Teléfono">
               <input
                 className={inputClass}
@@ -513,12 +444,6 @@ export default function MedicosPage() {
               </p>
               <p className="text-sm text-gray-600">
                 <span className="font-medium">Especialidad:</span> {selectedMedico.especialidad}
-              </p>
-              <p className="text-sm text-gray-600">
-                <span className="font-medium">Fecha de nacimiento:</span> {selectedMedico.fechaNacimiento}
-              </p>
-              <p className="text-sm text-gray-600">
-                <span className="font-medium">Edad:</span> {selectedMedico.edad} años
               </p>
               <p className="text-sm text-gray-600">
                 <span className="font-medium">Teléfono:</span> {selectedMedico.telefono}
