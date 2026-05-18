@@ -1,7 +1,12 @@
 import axios from 'axios';
 
+const baseURL = (() => {
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
+  return `${apiUrl}/molirie/api`;
+})();
+
 const axiosClient = axios.create({
-  baseURL: 'http://localhost:3000/molirie/api',
+  baseURL,
   headers: {
     'Content-Type': 'application/json',
   },
