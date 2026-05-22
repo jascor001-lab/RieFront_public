@@ -47,10 +47,6 @@ function apiCondicionesPaciente(pacienteId: string): string {
   return `/api/paciente/${encodeURIComponent(pacienteId.trim())}/condiciones`;
 }
 
-function apiCondicionRegistro(condicionId: string): string {
-  return `/api/paciente/condiciones/${encodeURIComponent(condicionId.trim())}`;
-}
-
 function str(v: unknown): string {
   return String(v ?? '').trim();
 }

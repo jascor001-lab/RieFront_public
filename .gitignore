@@ -62,4 +62,5 @@ next-env.d.ts
 # Archivos temporales del sistema
 *.tmp
 *.temp
+tmp-*.json
 .cache/

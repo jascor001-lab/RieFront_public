@@ -1,18 +1,4 @@
-/** Utilidades numéricas y alias de tipos para evaluación del seguimiento. */
-
-export type {
-  EvaluacionSeguimientoInput,
-  RegistroSeguimientoInput,
-} from '@/lib/consultaBd';
-
-export type { AlergiaPacienteItem } from '@/lib/alergiaPacienteBd';
-
-export {
-  evaluacionSeguimientoVacio,
-  evaluacionSeguimientoVacio as registroSeguimientoVacio,
-  mapConsultaDesdeApi,
-  mapConsultaDesdeApi as mapRegistroDesdeApi,
-} from '@/lib/consultaBd';
+/** Utilidades numéricas para formularios de consulta/seguimiento. */
 
 export const toNumberOrNull = (value: unknown): number | null => {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -68,23 +54,4 @@ export function extractRegistroPorDni(payload: unknown, dni: string): Record<str
     if (match(obj)) return obj;
   }
   return null;
-}
-
-export function evaluacionAVistaRecord(form: {
-  peso?: string | number | null;
-  talla?: string | number | null;
-  temperatura?: string | number | null;
-  imc?: string | number | null;
-  motivoConsulta?: string | null;
-  medicamentos?: string | null;
-}): Record<string, unknown> {
-  return {
-    peso: form.peso ?? '',
-    talla: form.talla ?? '',
-    temperatura: form.temperatura ?? '',
-    imc: form.imc ?? '',
-    motivo_consulta: form.motivoConsulta ?? '',
-    motivoconsulta: form.motivoConsulta ?? '',
-    medicamentos: form.medicamentos ?? '',
-  };
 }

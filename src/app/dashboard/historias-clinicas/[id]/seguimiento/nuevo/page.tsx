@@ -14,11 +14,11 @@ import { fetchMapaTipoDocumentoPorNumero } from '@/lib/tipoDocumento';
 import RegistroInicialSeguimientoForm from '@/components/historia-clinica/RegistroInicialSeguimientoForm';
 import { AnimatedTabPanel, type TabMotionDirection } from '@/components/ui/AnimatedTabPanel';
 import { StepTabNav } from '@/components/ui/StepTabNav';
-import { cargarRegistroSeguimientoPorDni } from '@/lib/registroSeguimientoApi';
+import { cargarRegistroSeguimientoPorDni } from '@/lib/consultaApi';
 import {
-  registroSeguimientoVacio,
-  type RegistroSeguimientoInput,
-} from '@/lib/registroSeguimientoBd';
+  evaluacionSeguimientoVacio,
+  type EvaluacionSeguimientoInput,
+} from '@/lib/consultaBd';
 
 type PanelSeguimientoTab = 'registro' | 'resultado';
 
@@ -35,7 +35,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
     () => historias.find((h) => h.id === historiaId),
     [historias, historiaId]
   );
-  const [isLoadingSeguimiento, setIsLoadingSeguimiento] = useState(false);
+  const [isLoadingSeguimiento] = useState(false);
   const [seguimientoError, setSeguimientoError] = useState('');
   const [isModoNuevoSeguimiento, setIsModoNuevoSeguimiento] = useState(false);
   const [seguimientosBd, setSeguimientosBd] = useState<EvolucionItem[]>([]);
@@ -58,7 +58,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
     navigatePanel(next);
   };
   const [registroSeguimiento, setRegistroSeguimiento] =
-    useState<RegistroSeguimientoInput>(registroSeguimientoVacio);
+    useState<EvaluacionSeguimientoInput>(evaluacionSeguimientoVacio);
   const seguimientosBdRef = useRef<EvolucionItem[]>([]);
 
   useEffect(() => {
@@ -91,7 +91,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
       if (cargado) {
         setRegistroSeguimiento({ ...cargado, dni });
       } else {
-        setRegistroSeguimiento({ ...registroSeguimientoVacio(), dni });
+        setRegistroSeguimiento({ ...evaluacionSeguimientoVacio(), dni });
       }
       const cid = await resolverUltimaConsultaId({ dni });
       if (cid) setConsultaActivaId(cid);
@@ -442,7 +442,6 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
             <SeguimientoResultadosSection
               consultaId={consultaActivaId}
               dni={historia.dni ?? ''}
-              codigoHistoria={historia.codigo}
               consultaResumen={registroSeguimiento}
               onGuardado={async () => {
                 setIsModoNuevoSeguimiento(false);

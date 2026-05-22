@@ -1,12 +1,12 @@
 'use client';
 
 import { OPCIONES_ESTADO_PACIENTE_CONSULTA } from '@/lib/consultaBd';
-import type { RegistroSeguimientoInput } from '@/lib/registroSeguimientoBd';
+import type { EvaluacionSeguimientoInput } from '@/lib/consultaBd';
 import { tallaCmDesdeMetros } from '@/lib/signosVitales';
 import { toNumberOrNull } from '@/lib/registroSeguimientoBd';
 
 type Props = {
-  consulta: RegistroSeguimientoInput | null | undefined;
+  consulta: EvaluacionSeguimientoInput | null | undefined;
   motivoSugeridoCita?: string;
   consultaId?: string;
 };

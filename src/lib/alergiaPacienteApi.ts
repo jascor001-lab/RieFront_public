@@ -551,17 +551,6 @@ export async function registrarAlergiasPendientesEnBd(
   return avisos.length ? avisos.join(' ') : null;
 }
 
-/** @deprecated Usar registrarAlergiasPendientesEnBd. */
-export async function sincronizarAlergiasPacienteEnBd(
-  pacienteId: string,
-  alergias: AlergiaPacienteItem[],
-  sinAlergias: boolean
-): Promise<void> {
-  return registrarAlergiasPendientesEnBd(pacienteId, alergias, sinAlergias);
-}
-
-
-
 /** GET alergias del paciente en Nest. */
 
 export async function cargarAlergiasPacienteDesdeBd(pacienteId: string): Promise<{

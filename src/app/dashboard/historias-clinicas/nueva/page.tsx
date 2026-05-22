@@ -1,7 +1,6 @@
 ﻿'use client';
 
 import { useState, useMemo, useEffect, useRef } from 'react';
-import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
@@ -15,20 +14,10 @@ import {
   datosAdmisionParaFormulario,
   extraerFilaAdmisionDeRespuesta,
   idPacienteParaPostAdmision,
-  mensajeUsuarioValidacionDocumento,
   numeroDocumentoDesdeFila,
   esCodigoDni,
-  etiquetaTipoDocumento,
   calcularEdadDesdeFechaNacimiento,
 } from '@/lib/tipoDocumento';
-const AddressMapPicker = dynamic(() => import('@/components/pacientes/AddressMapPicker'), {
-  ssr: false,
-  loading: () => (
-    <div className="h-[220px] w-full rounded-xl bg-gray-100 animate-pulse flex items-center justify-center text-sm text-gray-500">
-      Cargando mapa…
-    </div>
-  ),
-});
 import RegistroInicialSeguimientoForm from '@/components/historia-clinica/RegistroInicialSeguimientoForm';
 import SeguimientoResultadosSection from '@/components/historia-clinica/SeguimientoResultadosSection';
 import { AnimatedTabPanel, type TabMotionDirection } from '@/components/ui/AnimatedTabPanel';
@@ -37,11 +26,11 @@ import {
   inicializarFormularioConsultaNueva,
   resolverPacienteIdPorDni,
   guardarRegistroSeguimientoEnBd,
-} from '@/lib/registroSeguimientoApi';
+} from '@/lib/consultaApi';
 import {
-  registroSeguimientoVacio,
-  type RegistroSeguimientoInput,
-} from '@/lib/registroSeguimientoBd';
+  evaluacionSeguimientoVacio,
+  type EvaluacionSeguimientoInput,
+} from '@/lib/consultaBd';
 import { motivoClinicoDesdeNotasCita } from '@/lib/consultaBd';
 import { resolverUltimaConsultaId } from '@/lib/resultadoApi';
 import { obtenerFechaPeruHoy } from '@/lib/fechaPeru';
@@ -87,19 +76,16 @@ export default function NuevaHistoriaPage() {
   const consultaActivaIdRef = useRef<string | null>(null);
   const [consultaActivaId, setConsultaActivaId] = useState('');
   const updateCitaEnStore = useCitasStore((s) => s.updateCita);
-  const [isValidando, setIsValidando] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAdmisionBloqueada, setIsAdmisionBloqueada] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [historiaExistenteId, setHistoriaExistenteId] = useState<number | null>(null);
-  const [validacionError, setValidacionError] = useState('');
   /** DNI ya persistido en BD vía POST /admision. Evita duplicar al avanzar entre pestañas. */
   const [admisionGuardadaParaDni, setAdmisionGuardadaParaDni] = useState<string>('');
-  const [registroGuardadoParaDni, setRegistroGuardadoParaDni] = useState<string>('');
   /** Notas de la cita (solo referencia visual; no rellena motivo de consulta). */
   const [motivoSugeridoCita, setMotivoSugeridoCita] = useState('');
   const [seguimientoSubTab, setSeguimientoSubTab] = useState<SeguimientoSubTab>('registro');
-  const [tabDirection, setTabDirection] = useState<TabMotionDirection>('forward');
+  const tabDirection: TabMotionDirection = 'forward';
   const [subTabDirection, setSubTabDirection] = useState<TabMotionDirection>('forward');
   const subTabSteps: SeguimientoSubTab[] = ['registro', 'evoluciones'];
 
@@ -110,10 +96,8 @@ export default function NuevaHistoriaPage() {
     setSeguimientoSubTab(next);
   };
   const [registroSeguimiento, setRegistroSeguimiento] =
-    useState<RegistroSeguimientoInput>(registroSeguimientoVacio);
+    useState<EvaluacionSeguimientoInput>(evaluacionSeguimientoVacio);
   const [tiposDocumento, setTiposDocumento] = useState<TipoDocumentoItem[]>([]);
-  const [cargandoTipos, setCargandoTipos] = useState(false);
-  const [resumenValidacion, setResumenValidacion] = useState<'encontrado' | 'nuevo' | null>(null);
   /** Fila devuelta por GET paciente/admisión al validar; sirve para enviar `paciente_id` en POST admisión. */
   const [metaPacienteAdmision, setMetaPacienteAdmision] = useState<{
     fila: Record<string, unknown> | null;
@@ -202,7 +186,6 @@ export default function NuevaHistoriaPage() {
 
   useEffect(() => {
     let cancelled = false;
-    setCargandoTipos(true);
     (async () => {
       try {
         const urls = [
@@ -228,61 +211,12 @@ export default function NuevaHistoriaPage() {
       } catch {
         /* mantener DNI por defecto */
       } finally {
-        if (!cancelled) setCargandoTipos(false);
       }
     })();
     return () => {
       cancelled = true;
     };
   }, []);
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    const { name, value } = e.target;
-    if (name === 'tipoDocumentoId') {
-      const id = Number.parseInt(value, 10);
-      const tipo = tiposDocumento.find((t) => t.id === id);
-      setFormData((prev) => ({
-        ...prev,
-        tipoDocumentoId: Number.isFinite(id) ? id : prev.tipoDocumentoId,
-        tipoDocumento: tipo?.codigo ?? prev.tipoDocumento,
-      }));
-      return;
-    }
-    if (name === 'fechaNacimiento') {
-      const edadCalc = value ? String(calcularEdadDesdeFechaNacimiento(value)) : '';
-      setFormData((prev) => ({
-        ...prev,
-        fechaNacimiento: value,
-        edad: edadCalc,
-      }));
-      return;
-    }
-    setFormData((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const selectTipoDocumento = (extraClass = '') => (
-    <select
-      name="tipoDocumentoId"
-      value={formData.tipoDocumentoId}
-      onChange={handleChange}
-      disabled={cargandoTipos || tiposDocumento.length === 0}
-      className={`bg-transparent border-none py-2.5 pl-3 pr-8 text-sm text-gray-700 focus:ring-0 cursor-pointer min-w-[7rem] ${extraClass}`}
-    >
-      {tiposDocumento.length === 0 ? (
-        <option value={formData.tipoDocumentoId}>DNI</option>
-      ) : (
-        tiposDocumento.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.codigo}
-          </option>
-        ))
-      )}
-    </select>
-  );
-
-  const limpiarRegistroSeguimiento = () => {
-    setRegistroSeguimiento(registroSeguimientoVacio());
-  };
 
   /** Nueva consulta en blanco: signos/motivo/medicamentos vacíos; alergias y condición desde el paciente. */
   const inicializarConsultaNueva = async (
@@ -301,7 +235,6 @@ export default function NuevaHistoriaPage() {
     }
     const form = await inicializarFormularioConsultaNueva(pid, dniTrim);
     setRegistroSeguimiento(form);
-    setRegistroGuardadoParaDni('');
   };
 
   const aplicarAdmisionAlFormulario = (
@@ -348,7 +281,6 @@ export default function NuevaHistoriaPage() {
     const docClave =
       numeroBd !== '' ? (esCodigoDni(codDoc) ? numeroBd.replace(/\D/g, '') : numeroBd) : dniNormalizado;
 
-    setResumenValidacion('encontrado');
     setAdmisionGuardadaParaDni(docClave);
 
     const historiaEncontrada = historias.find((h) => h.dni?.trim() === docClave);
@@ -403,77 +335,6 @@ export default function NuevaHistoriaPage() {
       cancelled = true;
     };
   }, [tiposDocumento, historias]);
-
-  const handleValidar = async () => {
-    const docInput = document.getElementsByName('dni')[0] as HTMLInputElement;
-    if (docInput && !docInput.reportValidity()) return;
-
-    setIsValidando(true);
-    setValidacionError('');
-    setResumenValidacion(null);
-    setAdmisionGuardadaParaDni('');
-    setRegistroGuardadoParaDni('');
-    setMetaPacienteAdmision({ fila: null, desdePacienteApi: false });
-    try {
-      const codigoDoc = formData.tipoDocumento.trim().toUpperCase() || 'DNI';
-      const numeroDoc = formData.dni.trim();
-      const dniNormalizado = esCodigoDni(codigoDoc)
-        ? numeroDoc.replace(/\D/g, '')
-        : numeroDoc;
-      limpiarRegistroSeguimiento();
-
-      const consulta = await consultarPacientePorDocumento(
-        codigoDoc,
-        numeroDoc,
-        formData.tipoDocumentoId
-      );
-
-      if (!consulta.ok) {
-        setValidacionError(mensajeUsuarioValidacionDocumento(consulta.status, consulta.serverMessage));
-        return;
-      }
-
-      if (!consulta.existe || !consulta.data) {
-        setFormData((prev) => ({
-          ...prev,
-          dni: dniNormalizado || prev.dni,
-          nombrePaciente: '',
-          apellidoPaterno: '',
-          apellidoMaterno: '',
-          genero: '',
-          fechaNacimiento: '',
-          edad: '',
-          telefono: '',
-          email: '',
-          direccion: '',
-          direccionLat: '',
-          direccionLng: '',
-        }));
-        limpiarRegistroSeguimiento();
-        setHistoriaExistenteId(null);
-        setIsAdmisionBloqueada(false);
-        setResumenValidacion('nuevo');
-        setMetaPacienteAdmision({ fila: null, desdePacienteApi: false });
-        return;
-      }
-
-      setMetaPacienteAdmision({
-        fila: consulta.data,
-        desdePacienteApi: true,
-      });
-      await continuarFlujoPacienteEncontrado(consulta.data, dniNormalizado);
-    } catch (error) {
-      console.error('Error consultando paciente:', error);
-      setValidacionError(
-        'No se pudo conectar con el servidor. Comprueba que Next esté en marcha y que el backend responda.'
-      );
-      setHistoriaExistenteId(null);
-      setIsAdmisionBloqueada(false);
-      setMetaPacienteAdmision({ fila: null, desdePacienteApi: false });
-    } finally {
-      setIsValidando(false);
-    }
-  };
 
   const datosPacienteDesdeFormulario = () => ({
     tipoDocumentoId: formData.tipoDocumentoId,
@@ -571,7 +432,6 @@ export default function NuevaHistoriaPage() {
     }
     if (fila) {
       aplicarAdmisionAlFormulario(fila, numeroNorm);
-      setResumenValidacion('encontrado');
       setIsAdmisionBloqueada(true);
       setMetaPacienteAdmision((prev) => ({
         fila: { ...(prev.fila ?? {}), ...fila },
@@ -634,7 +494,6 @@ export default function NuevaHistoriaPage() {
       consultaActivaIdRef.current = resultado.consultaId;
       setConsultaActivaId(resultado.consultaId);
     }
-    setRegistroGuardadoParaDni(dniTrim);
     try {
       await marcarCitaCompletadaSiCorresponde();
     } catch {
@@ -748,39 +607,6 @@ export default function NuevaHistoriaPage() {
     }
   };
 
-  const handleNextToSeguimientos = async () => {
-    if (isSaving) return;
-    if (!formData.dni.trim()) {
-      setSaveError('Valida el documento antes de continuar.');
-      return;
-    }
-    if (isAdmisionBloqueada) {
-      setSaveError('');
-      navigateSubTab('registro');
-      return;
-    }
-    const form = document.getElementById('historiaForm') as HTMLFormElement;
-    if (!form?.reportValidity()) return;
-    setSaveError('');
-    setIsSaving(true);
-    try {
-      const resultado = await guardarAdmisionEnBd();
-      if (resultado.pacienteRegistrado && !resultado.admisionRegistrada) {
-        setSaveError(
-          'El paciente ya está en la tabla paciente, pero falló la admisión (POST /admision). Puede continuar al seguimiento clínico; el paciente no se volverá a crear.'
-        );
-      } else {
-        setSaveError('');
-      }
-      navigateSubTab('registro');
-      await inicializarConsultaNueva(formData.dni.trim());
-    } catch (err) {
-      setSaveError(getErrorMessage(err, 'No se pudo registrar el paciente en BD.'));
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   const handleGuardarRegistroYVerEvoluciones = async () => {
     if (isSaving) return;
     if (!formData.dni.trim()) {
@@ -889,7 +715,7 @@ export default function NuevaHistoriaPage() {
                     onChange={(patch) =>
                       setRegistroSeguimiento((prev) => ({ ...prev, ...patch, dni: formData.dni.trim() }))
                     }
-                    readOnly={isValidando}
+                    readOnly={false}
                   />
                   {saveError && seguimientoSubTab === 'registro' && (
                     <div
@@ -927,7 +753,6 @@ export default function NuevaHistoriaPage() {
                     consultaId={consultaActivaId}
                     pacienteId={pacienteIdEfectivo}
                     dni={formData.dni.trim()}
-                    codigoHistoria={formData.codigo}
                     consultaResumen={registroSeguimiento}
                     motivoSugeridoCita={motivoSugeridoCita}
                     onVolver={() => navigateSubTab('registro')}

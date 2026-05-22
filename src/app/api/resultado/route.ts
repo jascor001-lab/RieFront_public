@@ -64,6 +64,7 @@ export async function POST(req: Request) {
     consultaId: String(record.consulta_id ?? record.consultaId ?? '').trim(),
     diagnostico: String(record.diagnostico ?? '').trim(),
     codigoCie10: String(record.codigo_cie10 ?? record.codigoCie10 ?? '').trim(),
+    codigoCie10Nombre: String(record.codigo_cie10_nombre ?? record.codigoCie10Nombre ?? '').trim(),
     servicioDerivadoId: String(record.servicio_derivado ?? record.servicioDerivado ?? '').trim(),
     servicioDerivadoNombre: '',
     tipoResultado: String(record.tipo_resultado ?? record.tipoResultado ?? 'CONTROL') as ResultadoSeguimientoInput['tipoResultado'],

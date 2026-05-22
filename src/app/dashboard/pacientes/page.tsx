@@ -1,4 +1,4 @@
-// app/dashboard/pacientes/page.tsx
+﻿// app/dashboard/pacientes/page.tsx
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';

@@ -3,10 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import ConsultaResumenPanel from '@/components/historia-clinica/ConsultaResumenPanel';
 import ResultadoSeguimientoForm from '@/components/historia-clinica/ResultadoSeguimientoForm';
-import type { RegistroSeguimientoInput } from '@/lib/registroSeguimientoBd';
+import type { EvaluacionSeguimientoInput } from '@/lib/consultaBd';
 import {
   etiquetaResultadoEnLista,
-  etiquetaTipoResultado,
   guardarResultadoEnBd,
   listarResultadosSeguimiento,
   resultadoItemAFormulario,
@@ -19,9 +18,8 @@ type Props = {
   consultaId: string;
   pacienteId?: string;
   dni?: string;
-  codigoHistoria?: string;
   /** Datos del paso 1 para resumen (solo lectura en paso 2). */
-  consultaResumen?: RegistroSeguimientoInput | null;
+  consultaResumen?: EvaluacionSeguimientoInput | null;
   motivoSugeridoCita?: string;
   onVolver?: () => void;
   /** Tras guardar correctamente. */
@@ -32,7 +30,6 @@ export default function SeguimientoResultadosSection({
   consultaId,
   pacienteId = '',
   dni = '',
-  codigoHistoria = '',
   consultaResumen = null,
   motivoSugeridoCita = '',
   onVolver,

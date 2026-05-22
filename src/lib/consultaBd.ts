@@ -26,9 +26,6 @@ export const OPCIONES_ESTADO_PACIENTE_CONSULTA: { value: EstadoPacienteBackend; 
   { value: 'CRITICO', label: 'Crítico' },
 ];
 
-/** @deprecated Use OPCIONES_ESTADO_PACIENTE_CONSULTA */
-export const OPCIONES_CONDICION_PACIENTE = OPCIONES_ESTADO_PACIENTE_CONSULTA;
-
 /** Opciones del bloque «Condición del paciente» (expediente, debajo de alergias). */
 export const OPCIONES_CONDICION_PACIENTE_EXPEDIENTE: { value: string; label: string }[] = [
   { value: 'Estable', label: 'Estable' },
@@ -83,10 +80,6 @@ export type EvaluacionSeguimientoInput = {
   sinAlergias?: boolean;
   /** Alergias del paciente (catálogo + severidad + estado). */
   alergias?: AlergiaPacienteItem[];
-  /** @deprecated Use `alergias`. */
-  tipoAlergiaId?: string | null;
-  /** @deprecated Use `alergias`. */
-  tipoAlergia?: string | null;
   /** Solo UI local; no se envía a POST /consulta. */
   medicamentos?: string | null;
   diagnosticoCie10?: string | null;
@@ -115,7 +108,7 @@ export type ConsultaPostPayload = {
 /** Evita duplicar prefijos y JSON de alergias al re-guardar una consulta cargada desde BD. */
 function motivoConsultaTextoLimpio(raw: string): string {
   let t = motivoClinicoDesdeNotasCita(raw) || raw.trim();
-  const prefijado = t.match(/^Motivo de consulta:\s*(.+)$/is);
+  const prefijado = t.match(/^Motivo de consulta:\s*([\s\S]+)$/i);
   if (prefijado) t = prefijado[1].trim();
   t = t.replace(/\n?Alergias:\s*\[[\s\S]*?\]\s*/gi, '').trim();
   t = t.replace(/\n?Alergias\s*\(paciente\):\s*[^\n]*/gi, '').trim();
@@ -209,9 +202,9 @@ export function consultaPostPayloadDesdeRecord(
   }
   return buildConsultaPostPayload(
     {
-      peso: record.peso,
-      talla: record.talla,
-      temperatura: record.temperatura,
+      peso: record.peso as EvaluacionSeguimientoInput['peso'],
+      talla: record.talla as EvaluacionSeguimientoInput['talla'],
+      temperatura: record.temperatura as EvaluacionSeguimientoInput['temperatura'],
       motivoConsulta: toTextOrNull(record.motivoConsulta) ?? toTextOrNull(record.motivo),
       diagnosticoCie10: toTextOrNull(record.diagnostico_cie10),
       estadoConsulta: record.estado_consulta as EvaluacionSeguimientoInput['estadoConsulta'],
@@ -237,8 +230,6 @@ export function evaluacionSeguimientoVacio(): EvaluacionSeguimientoInput {
     motivoConsulta: '',
     sinAlergias: false,
     alergias: [],
-    tipoAlergiaId: '',
-    tipoAlergia: '',
     medicamentos: '',
     diagnosticoCie10: '',
     diagnosticoCie10Nombre: '',
@@ -265,7 +256,7 @@ function lineasDesdeConsultaApi(item: Record<string, unknown>): string[] {
       .map((s) => s.trim())
       .filter(Boolean);
   }
-  const partido = motivo.match(/^(.+?)(?:\.\s*)?Medicamentos:\s*(.+)$/is);
+  const partido = motivo.match(/^([\s\S]+?)(?:\.\s*)?Medicamentos:\s*([\s\S]+)$/i);
   if (partido) {
     const lineas: string[] = [`Motivo de consulta: ${partido[1].trim()}`];
     partido[2]
@@ -306,14 +297,6 @@ export function mapConsultaDesdeApi(item: Record<string, unknown>): EvaluacionSe
       !/^Tipo de alergia:/i.test(line)
   );
 
-  const tipoAlergiaLegacy = sinAlergias
-    ? alergias[0]?.nombre ?? 'No presento alergias'
-    : alergias.length === 1
-      ? alergias[0].nombre
-      : alergias.length > 0
-        ? `${alergias.length} alergias`
-        : '';
-
   return {
     dni: '',
     peso: peso != null ? String(peso) : '',
@@ -323,8 +306,6 @@ export function mapConsultaDesdeApi(item: Record<string, unknown>): EvaluacionSe
     motivoConsulta,
     sinAlergias,
     alergias,
-    tipoAlergiaId: alergias[0]?.catalogoId ?? '',
-    tipoAlergia: tipoAlergiaLegacy,
     medicamentos: medicamentosLimpios.join('\n'),
     estadoConsulta: (item.estado_consulta as EstadoConsultaBackend) ?? 'EN_ESPERA',
     estadoPaciente: normalizarEstadoPacienteConsulta(item.estado_paciente),
@@ -371,8 +352,3 @@ export function extractConsultaPorPacienteId(
   }
   return latest;
 }
-
-/** Alias legacy */
-export type RegistroSeguimientoInput = EvaluacionSeguimientoInput;
-export const registroSeguimientoVacio = evaluacionSeguimientoVacio;
-export const mapRegistroDesdeApi = mapConsultaDesdeApi;

@@ -6,12 +6,9 @@ import {
   OPCIONES_CONDICION_PACIENTE_EXPEDIENTE,
   OPCIONES_ESTADO_PACIENTE_CONSULTA,
   type EstadoPacienteBackend,
+  type EvaluacionSeguimientoInput,
 } from '@/lib/consultaBd';
-import {
-  calcularImcDesdePesoTalla,
-  toNumberOrNull,
-  type RegistroSeguimientoInput,
-} from '@/lib/registroSeguimientoBd';
+import { calcularImcDesdePesoTalla, toNumberOrNull } from '@/lib/registroSeguimientoBd';
 import {
   acotarTallaCm,
   metrosDesdeTallaCmTexto,
@@ -31,8 +28,8 @@ import {
 type Props = {
   dni: string;
   pacienteId?: string;
-  value: RegistroSeguimientoInput;
-  onChange: (patch: Partial<RegistroSeguimientoInput>) => void;
+  value: EvaluacionSeguimientoInput;
+  onChange: (patch: Partial<EvaluacionSeguimientoInput>) => void;
   /** Referencia desde la cita; no rellena el campo motivo. */
   motivoSugeridoCita?: string;
   readOnly?: boolean;

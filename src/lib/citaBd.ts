@@ -310,17 +310,3 @@ export function citaInputDesdeBody(body: Record<string, unknown>): CitaInput {
     motivoCancelacion: toText(body.motivo_cancelacion ?? body.motivoCancelacion),
   };
 }
-
-/** @deprecated usar buildCitaNestPostPayload */
-export function buildCitaPostPayload(form: CitaInput): CitaNestPostPayload {
-  const p = buildCitaNestPostPayload(form);
-  if (!p) {
-    throw new Error('Datos insuficientes para crear la cita');
-  }
-  return p;
-}
-
-/** @deprecated usar buildCitaNestPatchCancelar */
-export function buildCitaCancelPayload(motivo: string, notasActuales?: string): CitaNestPatchPayload {
-  return buildCitaNestPatchCancelar(motivo, notasActuales);
-}

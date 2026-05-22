@@ -12,7 +12,6 @@ import {
 import {
   aplicarTipoDocumentoDesdeMapa,
   consultarPacientePorDocumento,
-  etiquetaTipoDocumento,
   extraerIdPacienteDeRespuesta,
   fetchMapaTipoDocumentoPorNumero,
   pacienteRegistradoEnBackend,
@@ -210,7 +209,6 @@ export default function CitasPage() {
   const addCita = useCitasStore((s) => s.addCita);
   const updateCita = useCitasStore((s) => s.updateCita);
   const historias = useHistoriasStore((s) => s.historias);
-  const addHistoria = useHistoriasStore((s) => s.addHistoria);
   const [filtroEstado, setFiltroEstado] = useState<string>('Todos');
   const [filtroPrioridad, setFiltroPrioridad] = useState<'Todas' | CitaPrioridad>('Todas');
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -228,7 +226,6 @@ export default function CitasPage() {
   const [errorCancelacion, setErrorCancelacion] = useState('');
   const [cancelandoCita, setCancelandoCita] = useState(false);
   const [tiposDocumento, setTiposDocumento] = useState<TipoDocumentoItem[]>([]);
-  const [cargandoTipos, setCargandoTipos] = useState(false);
   const [nuevaCita, setNuevaCita] = useState<NuevaCitaForm>(NUEVA_CITA_INICIAL);
   const { items: especialidades, cargando: cargandoEspecialidades } = useEspecialidadesCatalogo();
   const {
@@ -276,7 +273,6 @@ export default function CitasPage() {
 
   useEffect(() => {
     let cancelled = false;
-    setCargandoTipos(true);
     (async () => {
       try {
         const urls = [
@@ -301,8 +297,6 @@ export default function CitasPage() {
         }));
       } catch {
         /* mantener DNI por defecto */
-      } finally {
-        if (!cancelled) setCargandoTipos(false);
       }
     })();
     return () => {

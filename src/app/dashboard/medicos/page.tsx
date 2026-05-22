@@ -329,7 +329,6 @@ export default function MedicosPage() {
         typeof (resBody as { id?: unknown })?.id === 'string'
           ? String((resBody as { id: string }).id)
           : undefined;
-      const medicoIdBd = backendId ?? String((resBody as { id?: unknown })?.id ?? '');
       const espIdsBd = Array.isArray((resBody as { especialidades_ids?: unknown })?.especialidades_ids)
         ? ((resBody as { especialidades_ids: number[] }).especialidades_ids).map(String)
         : especialidadesIds;

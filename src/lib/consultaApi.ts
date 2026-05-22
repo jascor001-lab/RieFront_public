@@ -256,5 +256,3 @@ export async function guardarRegistroSeguimientoEnBd(
     citaId: extra?.citaId,
   });
 }
-
-export { evaluacionSeguimientoVacio };

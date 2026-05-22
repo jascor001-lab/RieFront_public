@@ -14,10 +14,6 @@ export type MedicoDetalleApi = Record<string, unknown> & {
   especialidades?: EspecialidadItem[];
 };
 
-function str(v: unknown): string {
-  return String(v ?? '').trim();
-}
-
 export function especialidadesDesdeMedicoApi(raw: unknown): EspecialidadItem[] {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
   const item = raw as Record<string, unknown>;
