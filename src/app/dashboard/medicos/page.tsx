@@ -1,7 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { buildMedicoPostPayload, parseMedicosApi } from '@/lib/backendSync';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  buildMedicoPatchEstadoPayload,
+  buildMedicoPostPayload,
+  formatBackendErrorMessage,
+  parseMedicosApi,
+} from '@/lib/backendSync';
+import { guardarEspecialidadMedicoCache } from '@/lib/medicoEspecialidadCache';
+import { EspecialidadesMedicoDisplay } from '@/components/medicos/EspecialidadesMedicoDisplay';
+import { EspecialidadesMultiSelect } from '@/components/ui/EspecialidadesMultiSelect';
+import { useEspecialidadesCatalogo } from '@/hooks/useEspecialidadesCatalogo';
+import {
+  esTextoSoloIdsEspecialidad,
+  resolverEspecialidadesVisuales,
+} from '@/lib/especialidadApi';
 import { useMedicosStore, type Medico, type MedicoEstado } from '@/store/useMedicosStore';
 
 type NuevoMedicoForm = {
@@ -10,7 +23,7 @@ type NuevoMedicoForm = {
   apellidoMaterno: string;
   dni: string;
   cmp: string;
-  especialidad: string;
+  especialidadesIds: string[];
   telefono: string;
   email: string;
 };
@@ -26,7 +39,7 @@ const formInicial: NuevoMedicoForm = {
   apellidoMaterno: '',
   dni: '',
   cmp: '',
-  especialidad: '',
+  especialidadesIds: [],
   telefono: '',
   email: '',
 };
@@ -52,7 +65,7 @@ function Field({
 }
 
 const inputClass =
-  'w-full rounded-xl border border-gray-200 px-3 py-2 text-sm bg-white focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/20';
+  'w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm bg-white transition-all duration-200 focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/20';
 
 export default function MedicosPage() {
   const [buscar, setBuscar] = useState('');
@@ -64,17 +77,30 @@ export default function MedicosPage() {
   const [guardando, setGuardando] = useState(false);
   const [mensaje, setMensaje] = useState<{ tipo: 'ok' | 'error' | 'info'; texto: string } | null>(null);
 
+  const formPanelRef = useRef<HTMLDivElement>(null);
+  const primerCampoRef = useRef<HTMLInputElement>(null);
+
   const medicos = useMedicosStore((s) => s.medicos);
   const setMedicos = useMedicosStore((s) => s.setMedicos);
-  const addMedico = useMedicosStore((s) => s.addMedico);
+  const {
+    items: especialidades,
+    cargando: cargandoEspecialidades,
+    error: errorEspecialidades,
+    usandoDefault: especialidadesReferencia,
+  } = useEspecialidadesCatalogo();
+  const updateMedico = useMedicosStore((s) => s.updateMedico);
 
+  const [editandoEstado, setEditandoEstado] = useState(false);
+  const [estadoEdit, setEstadoEdit] = useState<MedicoEstado>('Activo');
+  const [guardandoEstado, setGuardandoEstado] = useState(false);
   const cargarMedicos = useCallback(async () => {
     setCargandoMedicos(true);
     try {
       const res = await fetch('/api/medico', { method: 'GET', cache: 'no-store' });
       if (res.ok) {
         const body = await res.json().catch(() => []);
-        setMedicos(parseMedicosApi(body, []));
+        const actuales = useMedicosStore.getState().medicos;
+        setMedicos(parseMedicosApi(body, actuales));
       }
     } catch {
       /* conservar lista local */
@@ -87,121 +113,274 @@ export default function MedicosPage() {
     void cargarMedicos();
   }, [cargarMedicos]);
 
+  useEffect(() => {
+    if (especialidades.length === 0 || cargandoEspecialidades) return;
+    const actuales = useMedicosStore.getState().medicos;
+    let changed = false;
+    const enriched = actuales.map((m) => {
+      const vis = resolverEspecialidadesVisuales(m, especialidades);
+      if (vis.texto === '—') return m;
+      const idsIguales =
+        JSON.stringify(vis.ids) === JSON.stringify(m.especialidadesIds ?? []);
+      if (vis.texto === m.especialidad && idsIguales) return m;
+      changed = true;
+      return {
+        ...m,
+        especialidad: vis.texto,
+        especialidadesIds: vis.ids.length > 0 ? vis.ids : m.especialidadesIds,
+      };
+    });
+    if (changed) setMedicos(enriched);
+  }, [especialidades, cargandoEspecialidades, setMedicos]);
+
+  useEffect(() => {
+    if (!mostrarNuevo) return;
+    const t = window.setTimeout(() => {
+      formPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      primerCampoRef.current?.focus();
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [mostrarNuevo]);
+
   const medicosFiltrados = useMemo(() => {
     const q = buscar.toLowerCase();
     return medicos
       .filter((m) => {
-        const searchable = `${m.nombres} ${m.apellidos} ${m.dni} ${m.cmp} ${m.especialidad}`.toLowerCase();
+        const vis = resolverEspecialidadesVisuales(m, especialidades);
+        const searchable = `${m.nombres} ${m.apellidos} ${m.dni} ${m.cmp} ${vis.texto} ${vis.nombres.join(' ')}`.toLowerCase();
         const matchBuscar = searchable.includes(q);
         const matchEstado = filtroEstado === 'Todos' || m.estado === filtroEstado;
         return matchBuscar && matchEstado;
       })
       .sort((a, b) => b.id - a.id);
-  }, [buscar, filtroEstado, medicos]);
+  }, [buscar, filtroEstado, medicos, especialidades]);
 
   useEffect(() => {
     if (selectedMedico && !medicosFiltrados.some((m) => m.id === selectedMedico.id)) {
       setSelectedMedico(null);
+      setEditandoEstado(false);
     }
   }, [medicosFiltrados, selectedMedico]);
 
-  const crearMedico = async () => {
-    const nombres = nuevoMedico.nombres.trim();
-    const apellidoPaterno = nuevoMedico.apellidoPaterno.trim();
-    const apellidoMaterno = nuevoMedico.apellidoMaterno.trim();
-    const apellidos = [apellidoPaterno, apellidoMaterno].filter(Boolean).join(' ').trim();
-    const dni = nuevoMedico.dni.trim();
-    const cmp = nuevoMedico.cmp.trim();
-    const especialidad = nuevoMedico.especialidad.trim();
+  useEffect(() => {
+    setEditandoEstado(false);
+  }, [selectedMedico?.id]);
 
-    if (!nombres || !apellidoPaterno || !dni || !cmp || !especialidad) {
+  const iniciarEdicionEstado = useCallback(() => {
+    if (!selectedMedico) return;
+    setEstadoEdit(selectedMedico.estado);
+    setEditandoEstado(true);
+    setMensaje(null);
+  }, [selectedMedico]);
+
+  const cancelarEdicionEstado = useCallback(() => {
+    setEditandoEstado(false);
+    if (selectedMedico) setEstadoEdit(selectedMedico.estado);
+  }, [selectedMedico]);
+
+  const guardarEstadoMedico = async () => {
+    if (!selectedMedico) return;
+    if (estadoEdit === selectedMedico.estado) {
+      setEditandoEstado(false);
+      return;
+    }
+
+    const backendId = selectedMedico.backendId?.trim();
+    if (!backendId) {
+      updateMedico(selectedMedico.id, { estado: estadoEdit });
+      const actualizado =
+        useMedicosStore.getState().medicos.find((m) => m.id === selectedMedico.id) ?? null;
+      if (actualizado) setSelectedMedico(actualizado);
+      setEditandoEstado(false);
       setMensaje({
-        tipo: 'error',
-        texto: 'Completa los campos obligatorios: nombres, apellido paterno, DNI, CMP y especialidad.',
+        tipo: 'info',
+        texto: 'Estado actualizado solo en esta sesión. El médico no está vinculado al servidor.',
       });
       return;
     }
 
-    const datosLocal = {
-      nombres,
-      apellidos,
-      dni,
-      cmp,
-      especialidad,
-      telefono: nuevoMedico.telefono.trim() || '-',
-      email: nuevoMedico.email.trim() || '-',
-      estado: 'Activo' as const,
-    };
+    setGuardandoEstado(true);
+    setMensaje({ tipo: 'info', texto: 'Actualizando estado del médico...' });
 
-    const payload = buildMedicoPostPayload({
-      nombres,
-      apellidoPaterno,
-      apellidoMaterno,
-      dni,
-      cmp,
-      especialidad,
-      telefono: nuevoMedico.telefono.trim(),
-      email: nuevoMedico.email.trim(),
-    });
+    try {
+      const res = await fetch(`/api/medico/${encodeURIComponent(backendId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildMedicoPatchEstadoPayload(estadoEdit)),
+      });
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(
+          formatBackendErrorMessage(errJson, `No se pudo actualizar (código ${res.status}).`)
+        );
+      }
+
+      updateMedico(selectedMedico.id, { estado: estadoEdit });
+      await cargarMedicos();
+      const actualizado =
+        useMedicosStore.getState().medicos.find((m) => m.id === selectedMedico.id) ??
+        useMedicosStore.getState().medicos.find((m) => m.backendId === backendId) ??
+        { ...selectedMedico, estado: estadoEdit };
+      setSelectedMedico(actualizado);
+      setEditandoEstado(false);
+      setMensaje({
+        tipo: 'ok',
+        texto: `Estado actualizado a ${estadoEdit}.`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al conectar con el servidor.';
+      setMensaje({ tipo: 'error', texto: msg });
+    } finally {
+      setGuardandoEstado(false);
+    }
+  };
+
+  const cerrarFormulario = useCallback(() => {
+    setMostrarNuevo(false);
+    setNuevoMedico(formInicial);
+  }, []);
+
+  const abrirFormulario = useCallback(() => {
+    setMensaje(null);
+    setNuevoMedico(formInicial);
+    setMostrarNuevo(true);
+  }, []);
+
+  const crearMedico = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const nombres = nuevoMedico.nombres.trim();
+    const apellidoPaterno = nuevoMedico.apellidoPaterno.trim();
+    const apellidoMaterno = nuevoMedico.apellidoMaterno.trim();
+    const dni = nuevoMedico.dni.trim();
+    const cmp = nuevoMedico.cmp.trim();
+    const especialidadesIds = nuevoMedico.especialidadesIds.filter((id) => /^\d+$/.test(id.trim()));
+
+    if (!nombres || !apellidoPaterno || !dni || !cmp || especialidadesIds.length === 0) {
+      setMensaje({
+        tipo: 'error',
+        texto:
+          'Completa los campos obligatorios: nombres, apellido paterno, DNI, CMP y al menos una especialidad del catálogo.',
+      });
+      return;
+    }
+
+    if (especialidadesReferencia) {
+      setMensaje({
+        tipo: 'error',
+        texto:
+          'No hay conexión con el catálogo del servidor. Recargue la página; sin eso las especialidades no se guardan en la base.',
+      });
+      return;
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = buildMedicoPostPayload({
+        nombres,
+        apellidoPaterno,
+        apellidoMaterno,
+        dni,
+        cmp,
+        especialidadesIds,
+        telefono: nuevoMedico.telefono.trim(),
+        email: nuevoMedico.email.trim(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Datos del médico incompletos.';
+      setMensaje({ tipo: 'error', texto: msg });
+      return;
+    }
 
     setGuardando(true);
     setMensaje({ tipo: 'info', texto: 'Guardando médico en el servidor...' });
 
-    let guardadoEnBd = false;
     try {
       const res = await fetch('/api/medico', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          especialidades: especialidadesIds.map((id) => Number(id)),
+          especialidadesIds,
+        }),
       });
 
-      if (res.ok || res.status === 201) {
-        guardadoEnBd = true;
-        await cargarMedicos();
-        const lista = useMedicosStore.getState().medicos;
-        const creado =
-          lista.find((m) => m.dni.replace(/\D/g, '') === dni.replace(/\D/g, '')) ?? null;
-        if (creado) setSelectedMedico(creado);
-      } else if (res.status !== 404) {
+      if (!res.ok) {
+        if (res.status === 404) {
+          setMensaje({
+            tipo: 'error',
+            texto: 'El servicio de médicos no está disponible. No se guardó en la base de datos.',
+          });
+          setGuardando(false);
+          return;
+        }
         const errJson = await res.json().catch(() => ({}));
-        const msg =
-          typeof (errJson as { message?: string })?.message === 'string'
-            ? (errJson as { message: string }).message
-            : `No se pudo guardar en BD (código ${res.status}).`;
-        throw new Error(msg);
+        throw new Error(
+          formatBackendErrorMessage(
+            errJson,
+            `No se pudo guardar en la base de datos (código ${res.status}).`
+          )
+        );
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Error al conectar con el servidor.';
-      if (!guardadoEnBd) {
-        const newId = addMedico(datosLocal);
-        const creado = useMedicosStore.getState().medicos.find((m) => m.id === newId) ?? null;
-        if (creado) setSelectedMedico(creado);
-        setMensaje({
-          tipo: 'error',
-          texto: `${msg} El médico se guardó solo en esta sesión (local).`,
-        });
-        setMostrarNuevo(false);
-        setNuevoMedico(formInicial);
-        setGuardando(false);
-        return;
-      }
-    }
 
-    if (!guardadoEnBd) {
-      const newId = addMedico(datosLocal);
-      const creado = useMedicosStore.getState().medicos.find((m) => m.id === newId) ?? null;
-      if (creado) setSelectedMedico(creado);
+      const resBody = await res.json().catch(() => ({}));
+      const backendId =
+        typeof (resBody as { id?: unknown })?.id === 'string'
+          ? String((resBody as { id: string }).id)
+          : undefined;
+      const medicoIdBd = backendId ?? String((resBody as { id?: unknown })?.id ?? '');
+      const espIdsBd = Array.isArray((resBody as { especialidades_ids?: unknown })?.especialidades_ids)
+        ? ((resBody as { especialidades_ids: number[] }).especialidades_ids).map(String)
+        : especialidadesIds;
+      const espFromApi =
+        typeof (resBody as { especialidad?: unknown })?.especialidad === 'string'
+          ? String((resBody as { especialidad: string }).especialidad).trim()
+          : '';
+      const espResp = esTextoSoloIdsEspecialidad(espFromApi)
+        ? especialidades
+            .filter((e) => especialidadesIds.includes(e.id))
+            .map((e) => e.nombre)
+            .join(', ')
+        : espFromApi ||
+          especialidades
+            .filter((e) => especialidadesIds.includes(e.id))
+            .map((e) => e.nombre)
+            .join(', ');
+      guardarEspecialidadMedicoCache(dni, espResp, backendId);
+      await cargarMedicos();
+      const lista = useMedicosStore.getState().medicos;
+      const creado =
+        lista.find((m) => m.dni.replace(/\D/g, '') === dni.replace(/\D/g, '')) ?? null;
+      if (creado) {
+        updateMedico(creado.id, {
+          especialidad: espResp,
+          especialidadId: espIdsBd[0],
+          especialidadesIds: espIdsBd,
+        });
+        setSelectedMedico(
+          useMedicosStore.getState().medicos.find((m) => m.id === creado.id) ?? {
+            ...creado,
+            especialidad: espResp,
+            especialidadId: espIdsBd[0],
+            especialidadesIds: espIdsBd,
+          }
+        );
+      }
       setMensaje({
         tipo: 'ok',
-        texto: 'Médico registrado localmente. Cuando el backend exponga POST /api/medico, se sincronizará automáticamente.',
+        texto: `Médico registrado correctamente. Especialidades: ${espResp}.`,
       });
-    } else {
-      setMensaje({ tipo: 'ok', texto: 'Médico registrado correctamente en la base de datos.' });
+      cerrarFormulario();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al conectar con el servidor.';
+      setMensaje({
+        tipo: 'error',
+        texto: `${msg} Revise los datos e intente de nuevo; no se guardó en la base de datos.`,
+      });
+    } finally {
+      setGuardando(false);
     }
-
-    setMostrarNuevo(false);
-    setNuevoMedico(formInicial);
-    setGuardando(false);
   };
 
   return (
@@ -210,28 +389,26 @@ export default function MedicosPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Médicos</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Registro del personal médico vinculado al backend (<code className="text-xs">GET/POST /api/medico</code>).
+            Registro del personal médico. Busca, filtra y agrega profesionales al equipo.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => {
-            setMostrarNuevo((v) => {
-              const abrir = !v;
-              if (abrir) void cargarMedicos();
-              return abrir;
-            });
-            setMensaje(null);
-          }}
-          className="px-5 py-2.5 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors shadow-sm shrink-0"
+          onClick={() => (mostrarNuevo ? cerrarFormulario() : abrirFormulario())}
+          className={`px-5 py-2.5 rounded-xl text-sm font-medium shadow-sm shrink-0 transition-all duration-200 ${
+            mostrarNuevo
+              ? 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
+              : 'bg-green-600 text-white hover:bg-green-700'
+          }`}
         >
-          + Nuevo Médico
+          {mostrarNuevo ? 'Cerrar formulario' : '+ Nuevo médico'}
         </button>
       </div>
 
       {mensaje && (
         <div
-          className={`rounded-xl border px-4 py-3 text-sm ${
+          role="status"
+          className={`rounded-xl border px-4 py-3 text-sm animate-tab-in ${
             mensaje.tipo === 'ok'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : mensaje.tipo === 'error'
@@ -244,102 +421,161 @@ export default function MedicosPage() {
       )}
 
       {mostrarNuevo && (
-        <div className="bg-white rounded-2xl border border-green-200 shadow-sm p-5 space-y-4">
+        <div
+          ref={formPanelRef}
+          className="bg-white rounded-2xl border border-green-200 shadow-sm shadow-green-100/40 p-5 space-y-4 animate-tab-in"
+        >
           <div>
             <h3 className="text-sm font-semibold text-gray-800">Registrar nuevo médico</h3>
             <p className="text-xs text-gray-500 mt-1">
-              Lista actualizada desde <strong>GET /api/medico</strong>. Al guardar se usa{' '}
-              <strong>POST /api/medico</strong>. Campos con asterisco son obligatorios.
+              Campos con asterisco son obligatorios. Al guardar se sincroniza con el servidor.
             </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <form
+            onSubmit={(e) => void crearMedico(e)}
+            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"
+          >
             <Field label="Nombres" required>
               <input
+                ref={primerCampoRef}
                 className={inputClass}
                 value={nuevoMedico.nombres}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, nombres: e.target.value })}
+                onChange={(e) => setNuevoMedico((prev) => ({ ...prev, nombres: e.target.value }))}
                 placeholder="Ej: Andrea"
+                autoComplete="given-name"
               />
             </Field>
             <Field label="Apellido paterno" required>
               <input
                 className={inputClass}
                 value={nuevoMedico.apellidoPaterno}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, apellidoPaterno: e.target.value })}
+                onChange={(e) =>
+                  setNuevoMedico((prev) => ({ ...prev, apellidoPaterno: e.target.value }))
+                }
                 placeholder="Ej: García"
+                autoComplete="family-name"
               />
             </Field>
             <Field label="Apellido materno">
               <input
                 className={inputClass}
                 value={nuevoMedico.apellidoMaterno}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, apellidoMaterno: e.target.value })}
+                onChange={(e) =>
+                  setNuevoMedico((prev) => ({ ...prev, apellidoMaterno: e.target.value }))
+                }
                 placeholder="Ej: López"
+                autoComplete="family-name"
               />
             </Field>
             <Field label="DNI" required>
               <input
                 className={inputClass}
                 value={nuevoMedico.dni}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, dni: e.target.value })}
-                placeholder="8 dígitos"
+                onChange={(e) =>
+                  setNuevoMedico((prev) => ({
+                    ...prev,
+                    dni: e.target.value.replace(/\D/g, ''),
+                  }))
+                }
+                placeholder="Solo números (ej. 12345678)"
+                inputMode="numeric"
+                pattern="\d*"
               />
             </Field>
             <Field label="CMP / Código colegiatura" required>
               <input
                 className={inputClass}
                 value={nuevoMedico.cmp}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, cmp: e.target.value })}
-                placeholder="Ej: MED-004"
+                onChange={(e) =>
+                  setNuevoMedico((prev) => ({
+                    ...prev,
+                    cmp: e.target.value.replace(/\D/g, ''),
+                  }))
+                }
+                placeholder="Solo números (ej. 0392)"
+                inputMode="numeric"
+                pattern="\d*"
               />
             </Field>
-            <Field label="Especialidad" required>
-              <input
-                className={inputClass}
-                value={nuevoMedico.especialidad}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, especialidad: e.target.value })}
-                placeholder="Ej: Neurología"
-              />
-            </Field>
+            <EspecialidadesMultiSelect
+              required
+              items={especialidades}
+              cargando={cargandoEspecialidades}
+              errorCatalogo={errorEspecialidades}
+              valueIds={nuevoMedico.especialidadesIds}
+              onChange={(ids) =>
+                setNuevoMedico((prev) => ({
+                  ...prev,
+                  especialidadesIds: ids,
+                }))
+              }
+              placeholder="Buscar y agregar especialidad (ej. Cardiología)…"
+              inputClassName={inputClass}
+            />
+            {especialidadesReferencia ? (
+              <p className="text-[11px] text-amber-700 md:col-span-2 lg:col-span-3">
+                Catálogo de referencia: conecte el servidor para usar IDs reales del catálogo.
+              </p>
+            ) : (
+              <p className="text-[11px] text-gray-500 md:col-span-2 lg:col-span-3">
+                Elija una o más especialidades antes de guardar. Se envían al servidor como{' '}
+                <span className="font-mono text-[10px]">especialidades: [1, 2, 4]</span> (IDs del
+                catálogo).
+              </p>
+            )}
             <Field label="Teléfono">
               <input
                 className={inputClass}
                 value={nuevoMedico.telefono}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, telefono: e.target.value })}
-                placeholder="Ej: 96048870"
+                onChange={(e) =>
+                  setNuevoMedico((prev) => ({
+                    ...prev,
+                    telefono: e.target.value.replace(/\D/g, ''),
+                  }))
+                }
+                placeholder="Solo números (ej. 96048870)"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="tel"
               />
             </Field>
             <Field label="Correo electrónico">
               <input
                 type="email"
+                inputMode="email"
                 className={inputClass}
                 value={nuevoMedico.email}
-                onChange={(e) => setNuevoMedico({ ...nuevoMedico, email: e.target.value })}
+                onChange={(e) => setNuevoMedico((prev) => ({ ...prev, email: e.target.value }))}
                 placeholder="correo@ejemplo.com"
+                autoComplete="email"
               />
+              <p className="text-[11px] text-gray-500 mt-1">
+                Opcional. Si lo completa, use formato nombre@dominio.com (ej. medico@clinica.pe).
+              </p>
             </Field>
-          </div>
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setMostrarNuevo(false);
-                setNuevoMedico(formInicial);
-              }}
-              disabled={guardando}
-              className="px-4 py-2 rounded-xl text-sm border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-50"
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              onClick={() => void crearMedico()}
-              disabled={guardando}
-              className="px-4 py-2 rounded-xl text-sm bg-green-600 text-white hover:bg-green-700 disabled:opacity-50"
-            >
-              {guardando ? 'Guardando...' : 'Guardar médico'}
-            </button>
-          </div>
+            <div className="md:col-span-2 lg:col-span-3 flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={cerrarFormulario}
+                disabled={guardando}
+                className="px-4 py-2.5 rounded-xl text-sm border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-50 transition-colors duration-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  guardando ||
+                  especialidadesReferencia ||
+                  cargandoEspecialidades ||
+                  nuevoMedico.especialidadesIds.length === 0
+                }
+                className="px-4 py-2.5 rounded-xl text-sm bg-green-600 text-white hover:bg-green-700 disabled:opacity-60 disabled:cursor-wait transition-all duration-200"
+              >
+                {guardando ? 'Guardando...' : 'Guardar médico'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -349,15 +585,18 @@ export default function MedicosPage() {
           placeholder="Buscar por nombre, DNI, CMP o especialidad..."
           value={buscar}
           onChange={(e) => setBuscar(e.target.value)}
-          className="flex-1 rounded-xl border border-gray-200 px-4 py-2.5 text-sm bg-white"
+          className="flex-1 rounded-xl border border-gray-200 px-4 py-2.5 text-sm bg-white transition-all duration-200 focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-500/20"
         />
         <div className="flex items-center gap-2">
           {(['Todos', 'Activo', 'Inactivo'] as const).map((e) => (
             <button
               key={e}
+              type="button"
               onClick={() => setFiltroEstado(e)}
-              className={`px-4 py-2.5 rounded-xl text-sm font-medium ${
-                filtroEstado === e ? 'bg-green-600 text-white' : 'bg-white text-gray-600 border border-gray-200'
+              className={`px-4 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 ${
+                filtroEstado === e
+                  ? 'bg-green-600 text-white shadow-sm'
+                  : 'bg-white text-gray-600 border border-gray-200 hover:border-green-200 hover:bg-green-50/40'
               }`}
             >
               {e}
@@ -367,18 +606,18 @@ export default function MedicosPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden transition-shadow duration-200 hover:shadow-md">
           <div className="px-4 py-2 border-b border-gray-50 flex items-center justify-between text-xs text-gray-500">
             <span>
               {cargandoMedicos
-                ? 'Sincronizando con el backend...'
+                ? 'Sincronizando con el servidor...'
                 : `${medicosFiltrados.length} médico(s) en el listado`}
             </span>
             <button
               type="button"
               onClick={() => void cargarMedicos()}
               disabled={cargandoMedicos}
-              className="text-green-700 font-medium hover:underline disabled:opacity-50"
+              className="text-green-700 font-medium hover:underline disabled:opacity-50 transition-opacity duration-200"
             >
               Actualizar
             </button>
@@ -405,7 +644,7 @@ export default function MedicosPage() {
                     <tr
                       key={m.backendId ?? `med-${m.id}`}
                       onClick={() => setSelectedMedico(m)}
-                      className={`border-t border-gray-50 hover:bg-green-50/30 cursor-pointer transition-colors ${
+                      className={`border-t border-gray-50 hover:bg-green-50/30 cursor-pointer transition-colors duration-150 ease-out active:bg-green-50/50 ${
                         selectedMedico?.id === m.id ? 'bg-green-50/50' : ''
                       }`}
                     >
@@ -416,9 +655,17 @@ export default function MedicosPage() {
                         <p className="text-xs text-gray-400">DNI: {m.dni}</p>
                       </td>
                       <td className="p-4 text-gray-600 font-mono">{m.cmp}</td>
-                      <td className="p-4 text-gray-600">{m.especialidad}</td>
+                      <td className="p-4 text-gray-600">
+                        <EspecialidadesMedicoDisplay
+                          medico={m}
+                          catalogo={especialidades}
+                          compact
+                        />
+                      </td>
                       <td className="p-4">
-                        <span className={`px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[m.estado]}`}>
+                        <span
+                          className={`px-3 py-1 rounded-full text-xs font-medium transition-colors duration-200 ${estadoStyles[m.estado]}`}
+                        >
                           {m.estado}
                         </span>
                       </td>
@@ -430,9 +677,9 @@ export default function MedicosPage() {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 lg:sticky lg:top-6 h-fit">
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 lg:sticky lg:top-6 h-fit transition-shadow duration-200 hover:shadow-md">
           {selectedMedico ? (
-            <div className="space-y-3">
+            <div key={selectedMedico.id} className="space-y-3 animate-tab-in">
               <h3 className="font-semibold text-gray-800">
                 {selectedMedico.nombres} {selectedMedico.apellidos}
               </h3>
@@ -442,21 +689,81 @@ export default function MedicosPage() {
               <p className="text-sm text-gray-600">
                 <span className="font-medium">CMP:</span> {selectedMedico.cmp}
               </p>
-              <p className="text-sm text-gray-600">
-                <span className="font-medium">Especialidad:</span> {selectedMedico.especialidad}
-              </p>
+              <div className="text-sm text-gray-600 space-y-1">
+                <span className="font-medium">Especialidades:</span>
+                <EspecialidadesMedicoDisplay
+                  medico={selectedMedico}
+                  catalogo={especialidades}
+                  className="mt-1"
+                />
+              </div>
               <p className="text-sm text-gray-600">
                 <span className="font-medium">Teléfono:</span> {selectedMedico.telefono}
               </p>
               <p className="text-sm text-gray-600">
                 <span className="font-medium">Email:</span> {selectedMedico.email}
               </p>
-              <p className="text-sm text-gray-600">
-                <span className="font-medium">Estado:</span>{' '}
-                <span className={`px-2 py-0.5 rounded-full text-xs ${estadoStyles[selectedMedico.estado]}`}>
-                  {selectedMedico.estado}
-                </span>
-              </p>
+              <div className="pt-2 border-t border-gray-100 space-y-3">
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">
+                  Estado laboral
+                </p>
+                {editandoEstado ? (
+                  <div className="space-y-3">
+                    <div className="flex gap-2">
+                      {(['Activo', 'Inactivo'] as const).map((e) => (
+                        <button
+                          key={e}
+                          type="button"
+                          disabled={guardandoEstado}
+                          onClick={() => setEstadoEdit(e)}
+                          className={`flex-1 px-3 py-2 rounded-xl text-sm font-medium border transition-all duration-200 ${
+                            estadoEdit === e
+                              ? e === 'Activo'
+                                ? 'bg-green-600 text-white border-green-600'
+                                : 'bg-gray-600 text-white border-gray-600'
+                              : 'bg-white text-gray-600 border-gray-200 hover:border-green-200'
+                          } disabled:opacity-50`}
+                        >
+                          {e}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={cancelarEdicionEstado}
+                        disabled={guardandoEstado}
+                        className="flex-1 px-3 py-2 rounded-xl text-sm border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-50"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void guardarEstadoMedico()}
+                        disabled={guardandoEstado || estadoEdit === selectedMedico.estado}
+                        className="flex-1 px-3 py-2 rounded-xl text-sm bg-green-600 text-white hover:bg-green-700 disabled:opacity-50 disabled:cursor-wait"
+                      >
+                        {guardandoEstado ? 'Guardando...' : 'Guardar'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-xs ${estadoStyles[selectedMedico.estado]}`}
+                    >
+                      {selectedMedico.estado}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={iniciarEdicionEstado}
+                      className="text-sm text-green-700 font-medium hover:underline"
+                    >
+                      Editar estado
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             <p className="text-sm text-gray-400">Selecciona un médico para ver su información.</p>

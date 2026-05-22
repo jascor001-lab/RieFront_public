@@ -108,6 +108,91 @@ export function filasDesdeRespuestaListado(raw: unknown): Record<string, unknown
   return [];
 }
 
+/** Id de tipo de documento desde fila de paciente o admisión. */
+export function extraerTipoDocIdDeRow(row: Record<string, unknown> | null | undefined): number | null {
+  if (!row) return null;
+  const candidates: unknown[] = [
+    row.tipo_documento_id,
+    row.tipoDocumentoId,
+    row.tipo_documento && typeof row.tipo_documento === 'object'
+      ? (row.tipo_documento as Record<string, unknown>).id
+      : undefined,
+  ];
+  for (const c of candidates) {
+    const n = Number(c);
+    if (Number.isFinite(n) && n > 0) return Math.trunc(n);
+  }
+  return null;
+}
+
+/** Código DNI/CE/PAS/RUC desde fila de paciente, admisión o cita. */
+export function extraerCodigoTipoDocDeRow(row: Record<string, unknown> | null | undefined): string {
+  if (!row) return '';
+  const direct = row.tipo_documento;
+  if (typeof direct === 'string' && direct.trim()) return direct.trim().toUpperCase();
+  if (direct && typeof direct === 'object') {
+    const codigo = (direct as Record<string, unknown>).codigo;
+    if (typeof codigo === 'string' && codigo.trim()) return codigo.trim().toUpperCase();
+  }
+  const camel = row.tipoDocumento;
+  if (typeof camel === 'string' && camel.trim()) return camel.trim().toUpperCase();
+  return '';
+}
+
+/** Mapa `numero_documento` → código de tipo (DNI/CE/PAS/RUC…). */
+export function mapaTipoDocumentoPorNumero(rows: Record<string, unknown>[]): Record<string, string> {
+  const mapa: Record<string, string> = {};
+  for (const row of rows) {
+    const doc = numeroDocumentoDesdeFila(row);
+    if (!doc) continue;
+    const codigo = extraerCodigoTipoDocDeRow(row);
+    if (codigo && !mapa[doc]) mapa[doc] = codigo;
+  }
+  return mapa;
+}
+
+/** GET /api/paciente → mapa de tipos por número de documento. */
+export async function fetchMapaTipoDocumentoPorNumero(): Promise<Record<string, string>> {
+  try {
+    const res = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
+    if (!res.ok) return {};
+    const body = await res.json().catch(() => []);
+    return mapaTipoDocumentoPorNumero(filasDesdeRespuestaListado(body));
+  } catch {
+    return {};
+  }
+}
+
+/** Ajusta `tipoDocumento` en listas (citas, etc.) según el mapa del backend. */
+export function aplicarTipoDocumentoDesdeMapa<T extends { dni: string; tipoDocumento?: string }>(
+  items: T[],
+  mapa: Record<string, string>
+): T[] {
+  return items.map((item) => {
+    const codigoReal = mapa[item.dni.trim()];
+    if (codigoReal && codigoReal !== (item.tipoDocumento || '').toUpperCase()) {
+      return { ...item, tipoDocumento: codigoReal };
+    }
+    return item;
+  });
+}
+
+/** Actualiza historias locales cuando el tipo en BD difiere del guardado en store. */
+export function sincronizarTiposDocumentoEnHistorias(
+  historias: { id: number; dni?: string; tipoDocumento?: string }[],
+  mapa: Record<string, string>,
+  updateHistoria: (id: number, patch: { tipoDocumento: string }) => void
+): void {
+  for (const h of historias) {
+    const doc = str(h.dni);
+    if (!doc) continue;
+    const codigoReal = mapa[doc];
+    if (codigoReal && (h.tipoDocumento || '').toUpperCase() !== codigoReal) {
+      updateHistoria(h.id, { tipoDocumento: codigoReal });
+    }
+  }
+}
+
 /** Busca paciente en listado GET /admision (fallback). */
 export function buscarPacienteEnListadoAdmision(
   raw: unknown,
@@ -148,7 +233,27 @@ export function etiquetaTipoDocumento(tipos: TipoDocumentoItem[], codigo: string
   return t?.nombre ?? codigo;
 }
 
-/** Unifica respuesta de GET admisión (envoltorio `{ exists, data }` o fila directa). */
+const UUID_PACIENTE_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** PK de paciente en Nest: UUID string o, en APIs legacy, número. */
+export function normalizarIdPaciente(v: unknown): string | null {
+  if (v == null) return null;
+  const s = String(v).trim();
+  if (!s) return null;
+  if (UUID_PACIENTE_RE.test(s)) return s;
+  const n = Number(s);
+  if (Number.isFinite(n) && n > 0) return String(Math.trunc(n));
+  return null;
+}
+
+/** Fila con datos de persona (paciente Nest o admisión). */
+function filaTieneDatos(row: Record<string, unknown>): boolean {
+  if (normalizarIdPaciente(row.id)) return true;
+  return !!(str(row.numero_documento) || str(row.nombre) || str(row.name) || str(row.dni));
+}
+
+/** Unifica respuesta de GET admisión o buscar-documento (envoltorio o fila directa). */
 export function normalizarRespuestaAdmision(json: unknown): {
   exists: boolean;
   data: Record<string, unknown> | null;
@@ -163,16 +268,8 @@ export function normalizarRespuestaAdmision(json: unknown): {
     const inner = o[k];
     if (inner && typeof inner === 'object' && !Array.isArray(inner)) {
       const innerObj = inner as Record<string, unknown>;
-      if (
-        innerObj.name ||
-        innerObj.nombre ||
-        innerObj.numero_documento ||
-        innerObj.numeroDocumento ||
-        innerObj.dni ||
-        innerObj.ce ||
-        innerObj.lastname
-      ) {
-        return { exists: true, data: innerObj };
+      if (filaTieneDatos(innerObj)) {
+        return { exists: true, data: { ...o, ...innerObj } };
       }
     }
   }
@@ -187,13 +284,13 @@ export function normalizarRespuestaAdmision(json: unknown): {
   if (o.exists === false || o.exists === 'false' || o.exists === 0) {
     return { exists: false, data: null };
   }
-  if (o.name || o.nombre || o.numero_documento || o.numeroDocumento || o.dni || o.dni_paciente || o.ce || o.lastname) {
+  if (filaTieneDatos(o)) {
     return { exists: true, data: o };
   }
   return { exists: false, data: null };
 }
 
-/** Une fila anidada (`paciente`, `admision`, etc.) con el nivel superior para leer alias del backend. */
+/** Une fila anidada (`paciente`, `admision`, etc.) con el nivel superior. */
 export function desanidarFilaAdmision(data: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...data };
   const keys = ['paciente', 'admision', 'admission', 'entity', 'row', 'registro'];
@@ -206,62 +303,46 @@ export function desanidarFilaAdmision(data: Record<string, unknown>): Record<str
   return out;
 }
 
-function nombrePacienteDesdeVariados(data: Record<string, unknown>): string {
-  const p1 = str(
-    data.primerNombre ??
-      data.primer_nombre ??
-      data.nombre_primero ??
-      data.primernombre ??
-      data.nombre1
-  );
-  const p2 = str(
-    data.segundoNombre ??
-      data.segundo_nombre ??
-      data.nombre_segundo ??
-      data.segundonombre ??
-      data.nombre2
-  );
-  const desdePartes = [p1, p2].filter(Boolean).join(' ').trim();
-  if (desdePartes) return desdePartes;
-  return str(
-    data.name ??
-      data.nombre ??
-      data.nombre_paciente ??
-      data.nombrePaciente ??
-      data.nombres ??
-      data.fullName ??
-      nombreDesdeNombreCompletoCompuesto(data)
-  );
+/** GET /api/paciente/buscar-documento — Nest usa `nombre`, no `name`. */
+function esFilaApiPaciente(row: Record<string, unknown>): boolean {
+  return str(row.nombre) !== '';
 }
 
-/** Si solo llega nombre completo sin partes: primer token(s) como nombres cuando hay apellidos aparte. */
-function nombreDesdeNombreCompletoCompuesto(data: Record<string, unknown>): string {
-  const nc = str(data.nombre_completo ?? data.nombreCompleto ?? '');
-  if (!nc) return '';
-  const apPat = str(data.apellido_paterno ?? data.apellidoPaterno ?? '');
-  const apMat = str(data.apellido_materno ?? data.apellidoMaterno ?? '');
-  const last = str(data.lastname ?? '');
-  if (!apPat && !apMat && !last) return nc;
-  const parts = nc.split(/\s+/).filter(Boolean);
-  if (parts.length <= 2) return nc;
-  return parts.slice(0, -2).join(' ') || nc;
+/** Edad en años completos según fecha de nacimiento (ISO `YYYY-MM-DD` o input date). */
+export function calcularEdadDesdeFechaNacimiento(fechaIso: string): number {
+  const iso = normalizarFechaNacimientoIso(fechaIso);
+  if (!iso) return 0;
+  const nacimiento = new Date(`${iso}T12:00:00`);
+  if (Number.isNaN(nacimiento.getTime())) return 0;
+  const hoy = new Date();
+  let edad = hoy.getFullYear() - nacimiento.getFullYear();
+  const m = hoy.getMonth() - nacimiento.getMonth();
+  if (m < 0 || (m === 0 && hoy.getDate() < nacimiento.getDate())) edad -= 1;
+  return edad >= 0 ? edad : 0;
 }
 
-function direccionDesdeVariados(data: Record<string, unknown>): string {
-  const linea = str(
-    data.addres ??
-      data.address ??
-      data.direccion ??
-      data.domicilio ??
-      data.direccion_actual ??
-      data.domicilio_actual
-  );
-  const extra = [data.referencia, data.distrito, data.provincia, data.departamento, data.ciudad, data.ubigeo]
-    .map((x) => str(x))
-    .filter(Boolean);
-  if (!linea) return extra.join(', ');
-  if (extra.length === 0) return linea;
-  return `${linea}, ${extra.join(', ')}`;
+function edadDesdeFechaNacimiento(iso: string): string {
+  const n = calcularEdadDesdeFechaNacimiento(iso);
+  return n > 0 ? String(n) : '';
+}
+
+/** Normaliza a `YYYY-MM-DD` para inputs `type="date"` y cálculo de edad. */
+export function normalizarFechaNacimientoIso(raw: unknown): string {
+  const s = str(raw);
+  if (!s) return '';
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (m) return m[1];
+  const d = new Date(s);
+  if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  return '';
+}
+
+/** Muestra fecha como `DD/MM/YYYY` en listados (Pacientes, detalle). */
+export function formatearFechaNacimientoDdMmYyyy(raw: unknown): string {
+  const iso = normalizarFechaNacimientoIso(raw);
+  if (!iso) return '-';
+  const [yyyy, mm, dd] = iso.split('-');
+  return `${dd}/${mm}/${yyyy}`;
 }
 
 function separarApellidosAdmision(
@@ -286,54 +367,127 @@ function normalizarGeneroUi(raw: unknown): string {
   return g;
 }
 
-function fechaIsoParaInput(raw: unknown): string {
-  const s = str(raw);
-  if (!s) return '';
-  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (m) return m[1];
-  const d = new Date(s);
-  if (!Number.isNaN(d.getTime())) {
-    return d.toISOString().slice(0, 10);
-  }
-  return '';
+/** Enum del backend: `masculino` | `femenino` | `no opino`. */
+function normalizarGeneroParaBackend(genero: string | undefined | null): string | null {
+  const g = String(genero ?? '').trim().toLowerCase();
+  if (!g) return null;
+  if (g.startsWith('m') || g === 'male' || g === 'hombre') return 'masculino';
+  if (g.startsWith('f') || g === 'female' || g === 'mujer') return 'femenino';
+  if (g.includes('no opino') || g === 'otro' || g === 'nb') return 'no opino';
+  return g;
 }
 
-/** Campos del formulario de Admisión a partir de una fila GET /admision. */
-export function datosAdmisionParaFormulario(data: Record<string, unknown>) {
-  const row = desanidarFilaAdmision(data);
-  const apellPat = row.apellido_paterno ?? row.apellidoPaterno ?? row.ap_pat ?? row.primer_apellido;
-  const apellMat = row.apellido_materno ?? row.apellidoMaterno ?? row.ap_mat ?? row.segundo_apellido ?? row.lastname2;
-  const { apellidoPaterno, apellidoMaterno } = separarApellidosAdmision(apellPat, apellMat, row.lastname);
-  const fechaAdm = fechaIsoParaInput(
-    row.fecha ?? row.fecha_admision ?? row.fechaAdmision ?? row.created_at ?? row.createdAt
+/** PostgreSQL `date`: enviar `YYYY-MM-DD` (input type="date" del formulario). */
+function normalizarFechaNacimientoParaBackend(raw: string | undefined | null): string | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (iso) return iso[1];
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
+  if (dmy) {
+    const dd = dmy[1].padStart(2, '0');
+    const mm = dmy[2].padStart(2, '0');
+    let yyyy = dmy[3];
+    if (yyyy.length === 2) yyyy = `20${yyyy}`;
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  return null;
+}
+
+function numeroCoordenada(raw: string | undefined | null): number | null {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  const n = Number(s.replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
+
+function camposViviendaYDemograficos(d: DatosPacienteFormulario): Record<string, unknown> {
+  const extra: Record<string, unknown> = {};
+  const genero = normalizarGeneroParaBackend(d.genero);
+  if (genero) extra.genero = genero;
+  const fecha = normalizarFechaNacimientoParaBackend(d.fechaNacimiento);
+  if (fecha) extra.fecha_nacimiento = fecha;
+  const dir = d.direccion.trim();
+  if (dir) extra.vivienda_direccion = dir;
+  const lat = numeroCoordenada(d.direccionLat);
+  if (lat != null) extra.vivienda_latitud = lat;
+  const lng = numeroCoordenada(d.direccionLng);
+  if (lng != null) extra.vivienda_longitud = lng;
+  return extra;
+}
+
+function fechaIsoParaInput(raw: unknown): string {
+  return normalizarFechaNacimientoIso(raw);
+}
+
+function datosDesdeApiPaciente(row: Record<string, unknown>) {
+  const fechaNacimiento = fechaIsoParaInput(row.fecha_nacimiento);
+  const edadParsed = Number(row.edad);
+  let edad =
+    row.edad != null && String(row.edad).trim() !== '' && Number.isFinite(edadParsed)
+      ? String(Math.trunc(edadParsed))
+      : '';
+  if (!edad && fechaNacimiento) {
+    edad = edadDesdeFechaNacimiento(fechaNacimiento);
+  }
+
+  return {
+    nombrePaciente: str(row.nombre),
+    apellidoPaterno: str(row.paterno),
+    apellidoMaterno: str(row.materno),
+    genero: normalizarGeneroUi(row.genero),
+    fechaNacimiento,
+    edad,
+    telefono: str(row.telefono),
+    email: str(row.correo),
+    direccion: str(row.vivienda_direccion ?? row.direccion),
+    direccionLat: coordTexto(row.vivienda_latitud ?? row.latitud),
+    direccionLng: coordTexto(row.vivienda_longitud ?? row.longitud),
+  };
+}
+
+function datosDesdeApiAdmision(row: Record<string, unknown>) {
+  const { apellidoPaterno, apellidoMaterno } = separarApellidosAdmision(
+    row.apellido_paterno,
+    row.apellido_materno,
+    row.lastname
   );
-  const edadRaw = row.age ?? row.edad ?? row.Edad ?? row.edad_actual ?? row.edadCalculada ?? row.anios;
-  const edadParsed = Number(edadRaw);
-  const edad =
-    edadRaw != null &&
-    String(edadRaw).trim() !== '' &&
+  const fechaAdm = fechaIsoParaInput(row.fecha ?? row.fecha_admision);
+  const fechaNacimiento = fechaIsoParaInput(row.birthdate ?? row.fecha_nacimiento);
+  const edadParsed = Number(row.age ?? row.edad);
+  let edad =
+    (row.age != null || row.edad != null) &&
+    String(row.age ?? row.edad).trim() !== '' &&
     Number.isFinite(edadParsed)
       ? String(Math.trunc(edadParsed))
       : '';
+  if (!edad && fechaNacimiento) {
+    edad = edadDesdeFechaNacimiento(fechaNacimiento);
+  }
 
   return {
-    nombrePaciente: nombrePacienteDesdeVariados(row),
+    nombrePaciente: str(row.name),
     apellidoPaterno,
     apellidoMaterno,
-    genero: normalizarGeneroUi(row.genero ?? row.gender ?? row.sexo),
-    fechaNacimiento: fechaIsoParaInput(
-      row.birthdate ?? row.fecha_nacimiento ?? row.fechaNacimiento ?? row.fecha_naci ?? row.fechanacimiento
-    ),
+    genero: normalizarGeneroUi(row.genero ?? row.gender),
+    fechaNacimiento,
     edad,
-    telefono: str(
-      row.phone ?? row.telefono ?? row.telefono_fijo ?? row.celular ?? row.movil ?? row.telefono_celular
-    ),
-    email: str(row.email ?? row.correo ?? row.correo_electronico),
-    direccion: direccionDesdeVariados(row),
-    direccionLat: coordTexto(row.latitud ?? row.latitude ?? row.lat),
-    direccionLng: coordTexto(row.longitud ?? row.longitude ?? row.lng ?? row.lon),
+    telefono: str(row.phone ?? row.telefono),
+    email: str(row.email ?? row.correo),
+    direccion: str(row.addres ?? row.address),
+    direccionLat: coordTexto(row.latitud ?? row.latitude),
+    direccionLng: coordTexto(row.longitud ?? row.longitude),
     ...(fechaAdm ? { fechaAdmision: fechaAdm } : {}),
   };
+}
+
+/** Campos del formulario según el origen: paciente (buscar-documento) o admisión. */
+export function datosAdmisionParaFormulario(data: Record<string, unknown>) {
+  const row = desanidarFilaAdmision(data);
+  if (esFilaApiPaciente(row)) {
+    return datosDesdeApiPaciente(row);
+  }
+  return datosDesdeApiAdmision(row);
 }
 
 function coordTexto(raw: unknown): string {
@@ -345,18 +499,7 @@ function coordTexto(raw: unknown): string {
 /** Número de documento como lo muestra el formulario (sin re-normalizar dígitos CE/PAS/RUC aquí). */
 export function numeroDocumentoDesdeFila(row: Record<string, unknown>): string {
   const r = desanidarFilaAdmision(row);
-  const n = str(
-    r.numero_documento ??
-      r.numeroDocumento ??
-      r.documento ??
-      r.doc ??
-      r.dni ??
-      r.dni_paciente ??
-      r.ce ??
-      r.ruc ??
-      r.pas
-  );
-  return n;
+  return str(r.numero_documento ?? r.dni);
 }
 
 /**
@@ -367,24 +510,89 @@ export function numeroDocumentoDesdeFila(row: Record<string, unknown>): string {
 export function idPacienteParaPostAdmision(
   fila: Record<string, unknown> | null | undefined,
   filaDesdeListadoPaciente: boolean
-): number | null {
+): string | null {
   if (!fila) return null;
   const r = desanidarFilaAdmision(fila);
-  const n = (v: unknown): number | null => {
-    const x = Number(v);
-    return Number.isFinite(x) && x > 0 ? Math.trunc(x) : null;
-  };
 
   const nestedPac =
     r.paciente && typeof r.paciente === 'object' && !Array.isArray(r.paciente)
-      ? n((r.paciente as Record<string, unknown>).id)
+      ? normalizarIdPaciente((r.paciente as Record<string, unknown>).id)
       : null;
 
   const explicit =
-    n(r.paciente_id) ?? n(r.pacienteId) ?? n(r.id_paciente) ?? n(r.idPaciente) ?? nestedPac;
+    normalizarIdPaciente(r.paciente_id) ??
+    normalizarIdPaciente(r.pacienteId) ??
+    normalizarIdPaciente(r.id_paciente) ??
+    normalizarIdPaciente(r.idPaciente) ??
+    nestedPac;
 
   if (explicit != null) return explicit;
-  if (filaDesdeListadoPaciente) return n(r.id);
+  if (filaDesdeListadoPaciente || esFilaApiPaciente(r)) return normalizarIdPaciente(r.id);
+  return null;
+}
+
+/** ID en respuestas POST/GET de `/api/paciente` (UUID o número). */
+export function extraerIdPacienteDeRespuesta(json: unknown): string | null {
+  const fila = extraerFilaAdmisionDeRespuesta(json);
+  if (fila) {
+    const id = idPacienteParaPostAdmision(fila, true);
+    if (id != null) return id;
+  }
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
+  const o = json as Record<string, unknown>;
+  const fromData =
+    o.data && typeof o.data === 'object' && !Array.isArray(o.data)
+      ? extraerIdPacienteDeRespuesta(o.data)
+      : null;
+  if (fromData != null) return fromData;
+  return (
+    normalizarIdPaciente(o.id) ??
+    normalizarIdPaciente(o.paciente_id) ??
+    normalizarIdPaciente(o.id_paciente)
+  );
+}
+
+function filaPacienteMinima(
+  id: string,
+  datos: DatosPacienteFormulario
+): Record<string, unknown> {
+  const codigo = datos.tipoDocumentoCodigo.trim().toUpperCase();
+  return {
+    id,
+    paciente_id: id,
+    numero_documento: normalizarNumeroDocumento(codigo, datos.numeroDocumento),
+    nombre: datos.nombrePaciente.trim(),
+    paterno: datos.apellidoPaterno.trim(),
+    materno: datos.apellidoMaterno.trim(),
+  };
+}
+
+async function buscarPacienteEnListadoApi(
+  codigoDoc: string,
+  numeroDoc: string
+): Promise<Record<string, unknown> | null> {
+  const r = await fetchJsonBackend(
+    '/api/paciente',
+    { method: 'GET' },
+    'Tiempo de espera agotado al listar pacientes'
+  );
+  if (!r.ok) return null;
+
+  const raw = r.json;
+  const rows: Record<string, unknown>[] = Array.isArray(raw)
+    ? raw.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+    : raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).data)
+      ? ((raw as Record<string, unknown>).data as unknown[]).filter(
+          (x): x is Record<string, unknown> => !!x && typeof x === 'object'
+        )
+      : [];
+
+  const numNorm = normalizarNumeroDocumento(codigoDoc, numeroDoc);
+  for (const row of rows) {
+    const r = desanidarFilaAdmision(row);
+    const doc = normalizarNumeroDocumento(codigoDoc, str(r.numero_documento ?? r.dni));
+    if (doc && doc === numNorm) return r;
+  }
   return null;
 }
 
@@ -488,6 +696,72 @@ async function consultarPacienteDesdeApi(
   return null;
 }
 
+/** Resultado de búsqueda solo en tabla `paciente` (validación de documento). */
+export type ResultadoConsultaPaciente = {
+  ok: boolean;
+  status: number;
+  existe: boolean;
+  data: Record<string, unknown> | null;
+  serverMessage?: string;
+};
+
+/**
+ * Búsqueda de paciente para la pestaña Validación.
+ * Solo usa GET /api/paciente/buscar-documento (no consulta admisión).
+ */
+export async function consultarPacientePorDocumento(
+  codigoDoc: string,
+  numeroDoc: string,
+  tipoDocumentoId: number
+): Promise<ResultadoConsultaPaciente> {
+  if (!tipoDocumentoId || tipoDocumentoId <= 0) {
+    return {
+      ok: false,
+      status: 400,
+      existe: false,
+      data: null,
+      serverMessage: 'Seleccione un tipo de documento válido.',
+    };
+  }
+
+  const numTrim = numeroDoc.trim();
+  if (!numTrim) {
+    return {
+      ok: false,
+      status: 400,
+      existe: false,
+      data: null,
+      serverMessage: 'Ingrese el número de documento.',
+    };
+  }
+
+  const desdePaciente = await consultarPacienteDesdeApi(codigoDoc, numTrim, tipoDocumentoId);
+  if (desdePaciente !== null) {
+    if (!desdePaciente.ok) {
+      return {
+        ok: false,
+        status: desdePaciente.status,
+        existe: false,
+        data: null,
+        serverMessage: desdePaciente.serverMessage,
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      existe: desdePaciente.adm.exists,
+      data: desdePaciente.adm.data ?? null,
+    };
+  }
+
+  return {
+    ok: true,
+    status: 404,
+    existe: false,
+    data: null,
+  };
+}
+
 /** Consulta: 1) GET paciente/buscar-documento, 2) admisión por documento, 3) listado admisión. */
 export async function consultarAdmisionPaciente(
   codigoDoc: string,
@@ -579,4 +853,225 @@ export function mensajeUsuarioValidacionDocumento(status: number, serverMessage?
 export function extraerFilaAdmisionDeRespuesta(json: unknown): Record<string, unknown> | null {
   const adm = normalizarRespuestaAdmision(json);
   return adm.exists && adm.data ? adm.data : null;
+}
+
+export type DatosPacienteFormulario = {
+  tipoDocumentoId: number;
+  tipoDocumentoCodigo: string;
+  numeroDocumento: string;
+  nombrePaciente: string;
+  apellidoPaterno: string;
+  apellidoMaterno: string;
+  genero: string;
+  fechaNacimiento: string;
+  edad: string;
+  telefono: string;
+  email: string;
+  direccion: string;
+  direccionLat?: string;
+  direccionLng?: string;
+};
+
+/** Cuerpo POST para `POST /api/paciente` — columnas de la tabla `paciente` en PostgreSQL. */
+export function buildPacientePostPayload(d: DatosPacienteFormulario): Record<string, unknown> {
+  const codigo = d.tipoDocumentoCodigo.trim().toUpperCase();
+  const numero = normalizarNumeroDocumento(codigo, d.numeroDocumento);
+
+  return {
+    tipo_documento_id: d.tipoDocumentoId,
+    numero_documento: numero,
+    nombre: d.nombrePaciente.trim(),
+    paterno: d.apellidoPaterno.trim(),
+    materno: d.apellidoMaterno.trim(),
+    telefono: d.telefono.trim() || null,
+    correo: d.email.trim() || null,
+    ...camposViviendaYDemograficos(d),
+  };
+}
+
+/** Cuerpo PATCH para actualizar demografía y vivienda de un paciente existente. */
+export function buildPacientePatchPayload(d: DatosPacienteFormulario): Record<string, unknown> {
+  return {
+    telefono: d.telefono.trim() || null,
+    correo: d.email.trim() || null,
+    ...camposViviendaYDemograficos(d),
+  };
+}
+
+async function actualizarPacienteEnBackend(
+  idPaciente: string,
+  datos: DatosPacienteFormulario
+): Promise<void> {
+  const payload = buildPacientePatchPayload(datos);
+  const tieneDatos = Object.values(payload).some((v) => v != null && v !== '');
+  if (!tieneDatos) return;
+
+  const res = await fetchJsonBackend(
+    `/api/paciente/${encodeURIComponent(idPaciente)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Tiempo de espera agotado al actualizar paciente'
+  );
+
+  if (!res.ok) {
+    const msg =
+      extraerMensajeErrorJson(res.json) ?? `No se pudo actualizar el paciente (código ${res.status}).`;
+    throw new Error(msg);
+  }
+}
+
+/** Cuerpo POST para `POST /admision` — solo campos que Nest acepta (evita 400/500 por props extra). */
+export function buildAdmisionPostPayload(
+  idPaciente: string,
+  fechaAdmision: string
+): Record<string, unknown> {
+  const fecha = fechaAdmision.trim() || new Date().toISOString().slice(0, 10);
+  return {
+    paciente_id: idPaciente,
+    fecha_admision: fecha,
+  };
+}
+
+export type ResultadoGuardarAdmision = {
+  pacienteRegistrado: boolean;
+  admisionRegistrada: boolean;
+  idPaciente: string | null;
+};
+
+/** Reduce el body de admisión a lo que Nest acepta (evita 400 por propiedades desconocidas). */
+export function sanitizeAdmisionPostBody(raw: unknown): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const id = normalizarIdPaciente(o.paciente_id ?? o.id_paciente ?? o.pacienteId ?? o.idPaciente);
+  if (!id) return null;
+  const fecha = String(o.fecha_admision ?? o.fecha ?? '').trim();
+  return buildAdmisionPostPayload(id, fecha);
+}
+
+/**
+ * Crea o localiza al paciente en la tabla `paciente` antes de admisión/triaje.
+ * Devuelve meta con fila que incluye `id` / `paciente_id` para el POST de admisión.
+ */
+export async function asegurarPacienteRegistradoEnBackend(
+  datos: DatosPacienteFormulario,
+  meta: { fila: Record<string, unknown> | null; desdePacienteApi: boolean }
+): Promise<{ fila: Record<string, unknown> | null; desdePacienteApi: boolean }> {
+  const idExistente = idPacienteParaPostAdmision(meta.fila, meta.desdePacienteApi);
+  if (idExistente != null) {
+    await actualizarPacienteEnBackend(idExistente, datos);
+    return meta;
+  }
+
+  const codigo = datos.tipoDocumentoCodigo.trim().toUpperCase() || 'DNI';
+  const numero = datos.numeroDocumento.trim();
+  if (!numero) {
+    throw new Error('El número de documento es obligatorio para registrar al paciente.');
+  }
+
+  if (datos.tipoDocumentoId > 0) {
+    const consulta = await consultarPacienteDesdeApi(codigo, numero, datos.tipoDocumentoId);
+    if (consulta?.ok && consulta.adm.exists && consulta.adm.data) {
+      return { fila: consulta.adm.data, desdePacienteApi: true };
+    }
+  }
+
+  const payload = buildPacientePostPayload(datos);
+  const res = await fetchJsonBackend(
+    '/api/paciente',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Tiempo de espera agotado al registrar paciente'
+  );
+
+  if (!res.ok && res.status !== 409) {
+    const msg =
+      extraerMensajeErrorJson(res.json) ?? `No se pudo registrar el paciente (código ${res.status}).`;
+    throw new Error(msg);
+  }
+
+  const idResp = extraerIdPacienteDeRespuesta(res.json);
+  if (idResp != null) {
+    const filaResp = extraerFilaAdmisionDeRespuesta(res.json);
+    return {
+      fila: filaResp ? { ...filaPacienteMinima(idResp, datos), ...filaResp, id: idResp, paciente_id: idResp } : filaPacienteMinima(idResp, datos),
+      desdePacienteApi: true,
+    };
+  }
+
+  if (datos.tipoDocumentoId > 0) {
+    const despues = await consultarPacienteDesdeApi(codigo, numero, datos.tipoDocumentoId);
+    if (despues?.ok && despues.adm.exists && despues.adm.data) {
+      const idBd = idPacienteParaPostAdmision(despues.adm.data, true);
+      if (idBd) await actualizarPacienteEnBackend(idBd, datos);
+      return { fila: despues.adm.data, desdePacienteApi: true };
+    }
+  }
+
+  const enListado = await buscarPacienteEnListadoApi(codigo, numero);
+  if (enListado) {
+    const idList = idPacienteParaPostAdmision(enListado, true);
+    if (idList) await actualizarPacienteEnBackend(idList, datos);
+    return { fila: enListado, desdePacienteApi: true };
+  }
+
+  const filaResp = extraerFilaAdmisionDeRespuesta(res.json);
+  if (filaResp) {
+    const idFila = idPacienteParaPostAdmision(filaResp, true);
+    if (idFila != null) {
+      await actualizarPacienteEnBackend(idFila, datos);
+      return { fila: { ...filaResp, id: idFila, paciente_id: idFila }, desdePacienteApi: true };
+    }
+  }
+
+  if (res.status === 409 && datos.tipoDocumentoId > 0) {
+    const dup = await consultarPacienteDesdeApi(codigo, numero, datos.tipoDocumentoId);
+    if (dup?.ok && dup.adm.exists && dup.adm.data) {
+      const idDup = idPacienteParaPostAdmision(dup.adm.data, true);
+      if (idDup) {
+        await actualizarPacienteEnBackend(idDup, datos);
+        return { fila: dup.adm.data, desdePacienteApi: true };
+      }
+    }
+    throw new Error(
+      'El paciente ya existe pero no se pudo recuperar su ID. Valide el documento en la pestaña Validación e intente de nuevo.'
+    );
+  }
+
+  throw new Error(
+    extraerMensajeErrorJson(res.json) ??
+      'El paciente se registró pero el servidor no devolvió el ID. Recargue, valide el DNI e intente de nuevo.'
+  );
+}
+
+/** Misma validación que Historias: paciente (buscar-documento) o admisión. */
+export async function pacienteRegistradoEnBackend(
+  numeroDoc: string,
+  opciones?: { codigoDoc?: string; tipoDocumentoId?: number }
+): Promise<boolean> {
+  const codigo = (opciones?.codigoDoc ?? 'DNI').trim().toUpperCase();
+  let tipoId = opciones?.tipoDocumentoId ?? 0;
+  if (!tipoId || tipoId <= 0) {
+    try {
+      const res = await fetch('/api/tablas-maestras/tipo-documento/activos', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const dniTipo = parseTiposDocumentoApi(await res.json()).find((t) => t.codigo === 'DNI');
+        tipoId = dniTipo?.id ?? 1;
+      } else {
+        tipoId = 1;
+      }
+    } catch {
+      tipoId = 1;
+    }
+  }
+  const consulta = await consultarPacientePorDocumento(codigo, numeroDoc.trim(), tipoId);
+  return consulta.ok && consulta.existe;
 }

@@ -3,6 +3,7 @@
 
 import Link from 'next/link';
 import { useMemo } from 'react';
+import { useDashboardSync } from '@/hooks/useDashboardSync';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useHistoriasStore, type HistoriaClinica, type SeguimientoClinico } from '@/store/useHistoriasStore';
 import { useCitasStore } from '@/store/useCitasStore';
@@ -67,6 +68,7 @@ function tiempoRelativo(fecha: Date): string {
 }
 
 export default function DashboardPage() {
+  useDashboardSync();
   const user = useAuthStore((state) => state.user);
   const citas = useCitasStore((state) => state.citas);
   const historias = useHistoriasStore((state) => state.historias);

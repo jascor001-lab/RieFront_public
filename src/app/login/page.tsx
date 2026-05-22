@@ -9,12 +9,15 @@ export default function LoginPage() {
   const { enterSession, isLoading } = useAuthStore();
 
   const handleIniciarSesion = () => {
-    const ssoUrl = process.env.NEXT_PUBLIC_SSO_URL;
+    const ssoUrl = process.env.NEXT_PUBLIC_SSO_URL?.trim();
     if (ssoUrl) {
       const callbackUrl = encodeURIComponent(`${window.location.origin}/auth/callback`);
       const separator = ssoUrl.includes('?') ? '&' : '?';
       window.location.href = `${ssoUrl}${separator}callback=${callbackUrl}`;
+      return;
     }
+    enterSession();
+    router.push('/dashboard');
   };
 
   return (

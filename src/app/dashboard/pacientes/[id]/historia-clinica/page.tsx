@@ -11,9 +11,16 @@ import {
   parsearListaEvolucionApi,
   type EvolucionApiItem,
 } from '@/lib/evolucionBd';
+import {
+  consultarAdmisionPaciente,
+  datosAdmisionParaFormulario,
+  extraerCodigoTipoDocDeRow,
+  extraerTipoDocIdDeRow,
+  filasDesdeRespuestaListado,
+} from '@/lib/tipoDocumento';
 
 type AdmisionApi = Record<string, unknown>;
-type TriajeApi = Record<string, unknown>;
+type RegistroInicialApi = Record<string, unknown>;
 
 function dniNorm(raw: unknown): string {
   return String(raw ?? '').replace(/\D/g, '').trim();
@@ -37,26 +44,16 @@ function unidadSiNumero(valor: string, unidad: string): string {
   return valor;
 }
 
-/** Plantilla de datos clínicos de la primera consulta (médico inicial). */
-const DATOS_CLINICOS_MODELO = {
-  fechaPrimeraConsulta: '',
-  medicoInicial: '',
-  diagnosticoPrimario: '',
-  tipoAtencion: '',
-  areaEspecialidad: '',
-  resumenClinico: '',
-} as const;
-
-function extractTriaje(body: unknown): TriajeApi | null {
+function extractRegistroInicial(body: unknown): RegistroInicialApi | null {
   if (!body) return null;
   if (Array.isArray(body)) {
     const firstObj = body.find((x) => x && typeof x === 'object' && !Array.isArray(x));
-    return (firstObj as TriajeApi) || null;
+    return (firstObj as RegistroInicialApi) || null;
   }
   if (typeof body === 'object') {
     const o = body as Record<string, unknown>;
-    if (o.data && typeof o.data === 'object' && !Array.isArray(o.data)) return o.data as TriajeApi;
-    return o as TriajeApi;
+    if (o.data && typeof o.data === 'object' && !Array.isArray(o.data)) return o.data as RegistroInicialApi;
+    return o as RegistroInicialApi;
   }
   return null;
 }
@@ -67,21 +64,6 @@ function Campo({ etiqueta, valor }: { etiqueta: string; valor: string }) {
     <div className="min-w-0">
       <dt className="text-[11px] font-medium uppercase tracking-wide text-gray-400">{etiqueta}</dt>
       <dd className="mt-0.5 text-sm font-medium text-gray-800 break-words">{valor}</dd>
-    </div>
-  );
-}
-
-function CampoModelo({ etiqueta, valor }: { etiqueta: string; valor?: string }) {
-  const mostrar = valor?.trim() || '—';
-  const vacio = !valor?.trim();
-  return (
-    <div className="min-w-0">
-      <dt className="text-[11px] font-medium uppercase tracking-wide text-gray-400">{etiqueta}</dt>
-      <dd
-        className={`mt-0.5 text-sm break-words ${vacio ? 'font-normal text-gray-400' : 'font-medium text-gray-800'}`}
-      >
-        {mostrar}
-      </dd>
     </div>
   );
 }
@@ -113,7 +95,8 @@ export default function HistoriaPacientePage() {
   const dni = historia?.dni?.trim() || routeDni;
 
   const [admision, setAdmision] = useState<AdmisionApi | null>(null);
-  const [triaje, setTriaje] = useState<TriajeApi | null>(null);
+  const [pacienteBackend, setPacienteBackend] = useState<Record<string, unknown> | null>(null);
+  const [registroInicial, setRegistroInicial] = useState<RegistroInicialApi | null>(null);
   const [evoluciones, setEvoluciones] = useState<EvolucionApiItem[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -124,24 +107,48 @@ export default function HistoriaPacientePage() {
 
     const run = async () => {
       try {
-        const [admRes, triajeRes, evoRes] = await Promise.all([
+        const [admRes, pacRes, registroRes, evoRes] = await Promise.all([
           fetch('/api/admision', { method: 'GET', cache: 'no-store' }),
-          fetch(`/api/triaje/dni/${encodeURIComponent(dni)}`, { method: 'GET', cache: 'no-store' }),
+          fetch('/api/paciente', { method: 'GET', cache: 'no-store' }),
+          fetch(`/api/seguimiento/registro-inicial/dni/${encodeURIComponent(dni)}`, {
+            method: 'GET',
+            cache: 'no-store',
+          }),
           fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(dni)}`, { method: 'GET', cache: 'no-store' }),
         ]);
+
+        let pacienteRow: Record<string, unknown> | null = null;
+        if (!cancelled && pacRes.ok) {
+          const body = await pacRes.json().catch(() => []);
+          const rows = filasDesdeRespuestaListado(body);
+          pacienteRow =
+            rows.find((row) => dniNorm(row.numero_documento ?? row.dni) === dniNorm(dni)) ?? null;
+          setPacienteBackend(pacienteRow);
+        }
 
         if (!cancelled && admRes.ok) {
           const body = await admRes.json().catch(() => []);
           const rows = Array.isArray(body)
             ? body.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
             : [];
-          const match = rows.find((row) => dniNorm(row.dni ?? row.numero_documento) === dniNorm(dni)) ?? null;
+          let match = rows.find((row) => dniNorm(row.dni ?? row.numero_documento) === dniNorm(dni)) ?? null;
+          if (!match) {
+            const codigoDoc =
+              extraerCodigoTipoDocDeRow(pacienteRow) ||
+              (historia?.tipoDocumento ? historia.tipoDocumento.toUpperCase() : 'DNI');
+            const tipoId =
+              extraerTipoDocIdDeRow(pacienteRow) ?? (codigoDoc === 'DNI' ? 1 : 0);
+            const consulta = await consultarAdmisionPaciente(codigoDoc, dni, tipoId);
+            if (consulta.adm.exists && consulta.adm.data) {
+              match = consulta.adm.data;
+            }
+          }
           setAdmision(match);
         }
 
-        if (!cancelled && triajeRes.ok) {
-          const body = await triajeRes.json().catch(() => null);
-          setTriaje(extractTriaje(body));
+        if (!cancelled && registroRes.ok) {
+          const body = await registroRes.json().catch(() => null);
+          setRegistroInicial(extractRegistroInicial(body));
         }
 
         if (!cancelled && evoRes.ok) {
@@ -193,15 +200,28 @@ export default function HistoriaPacientePage() {
       });
   }, [citas, dni]);
 
+  const datosPersonales = useMemo(() => {
+    const fuente = pacienteBackend ?? admision;
+    if (!fuente) return null;
+    return datosAdmisionParaFormulario(fuente);
+  }, [pacienteBackend, admision]);
+
   const nombreDesdeAdmision = useMemo(() => {
-    if (!admision) return '';
-    return [text(admision.name), text(admision.lastname ?? admision.apellido_paterno), text(admision.apellido_materno)]
+    if (!datosPersonales) return '';
+    return [datosPersonales.nombrePaciente, datosPersonales.apellidoPaterno, datosPersonales.apellidoMaterno]
       .filter(Boolean)
       .join(' ')
       .trim();
-  }, [admision]);
+  }, [datosPersonales]);
 
   const nombrePaciente = historia?.paciente || nombreDesdeAdmision || (dni ? `Paciente ${dni}` : 'Paciente');
+  const tipoDocumentoPaciente = useMemo(() => {
+    return (
+      extraerCodigoTipoDocDeRow(pacienteBackend) ||
+      extraerCodigoTipoDocDeRow(admision as Record<string, unknown> | null) ||
+      (historia?.tipoDocumento || 'DNI').toUpperCase()
+    );
+  }, [pacienteBackend, admision, historia?.tipoDocumento]);
   const estadoPaciente = historia?.estado || 'Activa';
   const codigoHistoria = first(historia?.codigo, evoluciones[0]?.codigo_historia, '-');
   const fechaIngreso = first(historia?.fechaIngreso, admision?.fecha, admision?.fecha_admision, '-');
@@ -209,14 +229,14 @@ export default function HistoriaPacientePage() {
     evoluciones[0]?.medico_id,
     evoluciones[0]?.medico,
     historia?.terapeuta,
-    triaje?.doctor_especialista,
+    registroInicial?.doctor_especialista,
     'Sin asignar'
   );
 
   if (!dni) {
     return (
       <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center">
-        <p className="text-gray-600">No se encontró un DNI válido para consultar el historial.</p>
+        <p className="text-gray-600">No se encontró un documento válido para consultar el historial.</p>
         <Link href="/dashboard/pacientes" className="mt-3 inline-block text-green-700 hover:underline">
           Volver a Pacientes
         </Link>
@@ -239,8 +259,18 @@ export default function HistoriaPacientePage() {
           </Link>
           <h1 className="text-2xl font-bold text-gray-800">{nombrePaciente}</h1>
           <p className="text-sm text-gray-500">
-            DNI: {dni}
+            {tipoDocumentoPaciente}: {dni}
             {loading ? ' · Actualizando…' : ''}
+          </p>
+          <p className="text-xs text-gray-400 max-w-xl">
+            Datos leídos del backend (admisión, paciente y seguimiento). Para registrar o cambiar información use{' '}
+            <Link
+              href={`/dashboard/historias-clinicas/nueva?dni=${encodeURIComponent(dni)}`}
+              className="font-medium text-green-700 hover:underline"
+            >
+              Seguimiento clínico
+            </Link>
+            .
           </p>
         </div>
         <span className="shrink-0 self-start rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-800">
@@ -267,45 +297,98 @@ export default function HistoriaPacientePage() {
         <div className="space-y-6 xl:col-span-2">
           <SeccionCard titulo="Datos personales y contacto">
             <GridCampos>
-              <Campo etiqueta="Nombres" valor={first(admision?.name)} />
+              <Campo etiqueta="Nombres" valor={first(datosPersonales?.nombrePaciente, admision?.name)} />
               <Campo
                 etiqueta="Apellidos"
-                valor={first(admision?.lastname, admision?.apellido_paterno, admision?.apellido_materno)}
+                valor={
+                  [datosPersonales?.apellidoPaterno, datosPersonales?.apellidoMaterno].filter(Boolean).join(' ') ||
+                  first(admision?.lastname, admision?.apellido_paterno, admision?.apellido_materno)
+                }
               />
-              <Campo etiqueta="Edad" valor={`${first(admision?.age, historia?.edad)} años`} />
-              <Campo etiqueta="Género" valor={first(admision?.genero, historia?.genero)} />
-              <Campo etiqueta="Fecha de nacimiento" valor={first(admision?.birthdate)} />
-              <Campo etiqueta="Teléfono" valor={first(admision?.phone, historia?.telefono)} />
-              <Campo etiqueta="Correo" valor={first(admision?.email, historia?.email)} />
-              <Campo etiqueta="Dirección" valor={first(admision?.addres, admision?.address, historia?.distrito)} />
+              <Campo
+                etiqueta="Edad"
+                valor={`${first(datosPersonales?.edad, admision?.age, historia?.edad)} años`}
+              />
+              <Campo
+                etiqueta="Género"
+                valor={first(datosPersonales?.genero, admision?.genero, historia?.genero)}
+              />
+              <Campo
+                etiqueta="Fecha de nacimiento"
+                valor={
+                  datosPersonales?.fechaNacimiento
+                    ? datosPersonales.fechaNacimiento.split('-').reverse().join('/')
+                    : first(admision?.birthdate)
+                }
+              />
+              <Campo
+                etiqueta="Teléfono"
+                valor={first(datosPersonales?.telefono, admision?.phone, historia?.telefono)}
+              />
+              <Campo
+                etiqueta="Correo"
+                valor={first(datosPersonales?.email, admision?.email, historia?.email)}
+              />
+              <Campo
+                etiqueta="Dirección"
+                valor={first(datosPersonales?.direccion, admision?.addres, admision?.address, historia?.distrito)}
+              />
             </GridCampos>
           </SeccionCard>
 
-          <SeccionCard titulo="Triaje (último registro)">
-            {!triaje && !loading ? (
-              <p className="text-sm text-gray-400">No hay triaje registrado para este paciente.</p>
+          <SeccionCard titulo="Seguimiento clínico — Consulta">
+            {!registroInicial && !loading ? (
+              <p className="text-sm text-gray-400">No hay consulta registrada para este paciente.</p>
             ) : (
-              <GridCampos>
-                <Campo etiqueta="Peso" valor={unidadSiNumero(first(triaje?.peso), 'kg')} />
-                <Campo etiqueta="Talla" valor={unidadSiNumero(first(triaje?.talla), 'cm')} />
-                <Campo etiqueta="Temperatura" valor={unidadSiNumero(first(triaje?.temperatura), '°C')} />
-                <Campo etiqueta="IMC" valor={first(triaje?.imc)} />
-                <Campo
-                  etiqueta="Condición inmunológica"
-                  valor={first(triaje?.condicioninmunologica, triaje?.condicion_inmunologica)}
-                />
-                <Campo
-                  etiqueta="Enfermedades hereditarias"
-                  valor={first(triaje?.enfermedadeshereditarias, triaje?.enfermedades_hereditarias)}
-                />
-                <Campo etiqueta="Medicamentos habituales" valor={first(triaje?.medicamentos)} />
-              </GridCampos>
+              <>
+                <p className="text-xs font-semibold text-gray-500 uppercase mb-3">Signos vitales</p>
+                <GridCampos>
+                  <Campo etiqueta="Peso" valor={unidadSiNumero(first(registroInicial?.peso, registroInicial?.peso_kg), 'kg')} />
+                  <Campo etiqueta="Talla" valor={unidadSiNumero(first(registroInicial?.talla, registroInicial?.talla_m), 'm')} />
+                  <Campo etiqueta="Temperatura" valor={unidadSiNumero(first(registroInicial?.temperatura, registroInicial?.temperatura_c), '°C')} />
+                  <Campo etiqueta="IMC" valor={first(registroInicial?.imc)} />
+                </GridCampos>
+                <p className="text-xs font-semibold text-gray-500 uppercase mt-6 mb-3">Antecedentes</p>
+                <GridCampos>
+                  <Campo
+                    etiqueta="Motivo de consulta"
+                    valor={first(
+                      registroInicial?.motivoconsulta,
+                      registroInicial?.motivo_consulta,
+                      registroInicial?.motivo,
+                      registroInicial?.condicioninmunologica,
+                      registroInicial?.condicion_inmunologica
+                    )}
+                  />
+                  <Campo
+                    etiqueta="Tipo de alergia"
+                    valor={first(
+                      registroInicial?.tipo_alergia,
+                      Array.isArray(registroInicial?.medic_adminis_antes)
+                        ? (registroInicial!.medic_adminis_antes as string[])
+                            .map(String)
+                            .find((line) => /^Tipo de alergia:/i.test(line))
+                            ?.replace(/^Tipo de alergia:\s*/i, '')
+                        : ''
+                    )}
+                  />
+                  <Campo
+                    etiqueta="Medicamentos administrados regularmente"
+                    valor={first(
+                      registroInicial?.medicamentos,
+                      Array.isArray(registroInicial?.medic_adminis_antes)
+                        ? (registroInicial!.medic_adminis_antes as string[]).join('\n')
+                        : ''
+                    )}
+                  />
+                </GridCampos>
+              </>
             )}
           </SeccionCard>
 
           <SeccionCard titulo={`Evolución clínica${evoluciones.length > 0 ? ` (${evoluciones.length})` : ''}`}>
             {evoluciones.length === 0 ? (
-              <p className="text-sm text-gray-400">Sin evoluciones registradas para este DNI.</p>
+              <p className="text-sm text-gray-400">Sin evoluciones registradas para este {tipoDocumentoPaciente}.</p>
             ) : (
               <div className="space-y-4">
                 {evoluciones.map((ev) => (
@@ -362,23 +445,6 @@ export default function HistoriaPacientePage() {
             )}
           </SeccionCard>
 
-          <SeccionCard titulo="Datos clínicos (primera consulta)">
-            <p className="mb-4 text-xs text-gray-500">
-              Primera atención del médico inicial. Modelo de visualización; los valores se completarán con la
-              información que definas.
-            </p>
-            <dl className="grid grid-cols-1 gap-3">
-              <CampoModelo
-                etiqueta="Fecha de primera consulta"
-                valor={DATOS_CLINICOS_MODELO.fechaPrimeraConsulta}
-              />
-              <CampoModelo etiqueta="Médico inicial" valor={DATOS_CLINICOS_MODELO.medicoInicial} />
-              <CampoModelo etiqueta="Diagnóstico primario" valor={DATOS_CLINICOS_MODELO.diagnosticoPrimario} />
-              <CampoModelo etiqueta="Tipo de atención" valor={DATOS_CLINICOS_MODELO.tipoAtencion} />
-              <CampoModelo etiqueta="Área / especialidad" valor={DATOS_CLINICOS_MODELO.areaEspecialidad} />
-              <CampoModelo etiqueta="Resumen clínico" valor={DATOS_CLINICOS_MODELO.resumenClinico} />
-            </dl>
-          </SeccionCard>
         </div>
       </div>
     </div>

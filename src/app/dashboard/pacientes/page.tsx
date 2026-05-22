@@ -1,12 +1,24 @@
-﻿// app/dashboard/pacientes/page.tsx
+// app/dashboard/pacientes/page.tsx
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { PacienteValidacionAdmisionWizard } from '@/components/pacientes/PacienteValidacionAdmisionWizard';
+import type { PacienteAdmisionCompletado } from '@/hooks/usePacienteValidacionAdmision';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useHistoriasStore, type HistoriaClinica, type SeguimientoClinico } from '@/store/useHistoriasStore';
 import { fechaHoyPeruStr, parseFechaDDMMYYYY, type Cita } from '@/data/citasMock';
 import { useCitasStore } from '@/store/useCitasStore';
+import {
+  calcularEdadDesdeFechaNacimiento,
+  extraerCodigoTipoDocDeRow,
+  filasDesdeRespuestaListado,
+  formatearFechaNacimientoDdMmYyyy,
+  mapaTipoDocumentoPorNumero,
+  normalizarFechaNacimientoIso,
+  sincronizarTiposDocumentoEnHistorias,
+} from '@/lib/tipoDocumento';
 
 type Paciente = {
   id: number;
@@ -14,6 +26,7 @@ type Paciente = {
   nombres: string;
   apellidos: string;
   edad: number;
+  tipoDocumento: string;
   dni: string;
   fechaNacimiento: string;
   telefono: string;
@@ -34,12 +47,29 @@ type AdmisionApiItem = {
   apellido_materno?: string;
   dni?: string | number | null;
   numero_documento?: string | number | null;
+  tipo_documento?: string | { codigo?: string } | null;
+  tipoDocumento?: string | null;
   birthdate?: string | null;
   age?: string | number | null;
   phone?: string | number | null;
   email?: string | null;
   addres?: string | null;
   address?: string | null;
+};
+
+type PacienteApiItem = {
+  id?: string | number | null;
+  numero_documento?: string | number | null;
+  dni?: string | number | null;
+  tipo_documento?: string | { codigo?: string } | null;
+  tipoDocumento?: string | null;
+  nombre?: string | null;
+  paterno?: string | null;
+  materno?: string | null;
+  telefono?: string | number | null;
+  correo?: string | null;
+  fecha_nacimiento?: string | null;
+  edad?: string | number | null;
 };
 
 function StatIcon({ tipo }: { tipo: 'total' | 'activos' | 'inactivos' | 'alta' }) {
@@ -148,49 +178,97 @@ function fechaSeguimientoMs(raw: string): number {
 }
 
 export default function PacientesPage() {
+  const router = useRouter();
   const [buscar, setBuscar] = useState('');
   const [filtroEstado, setFiltroEstado] = useState<string>('Todos');
   const [selectedPaciente, setSelectedPaciente] = useState<Paciente | null>(null);
+  const [mostrarNuevo, setMostrarNuevo] = useState(false);
+  const [mensajeNuevo, setMensajeNuevo] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
   const [admisionByDni, setAdmisionByDni] = useState<Record<string, AdmisionApiItem>>({});
+  const [pacienteByDni, setPacienteByDni] = useState<Record<string, PacienteApiItem>>({});
 
   const usuarioActual = useAuthStore((state) => state.user);
   const citas = useCitasStore((state) => state.citas);
   const historias = useHistoriasStore((state) => state.historias);
   const seguimientos = useHistoriasStore((state) => state.seguimientos);
+  const updateHistoria = useHistoriasStore((state) => state.updateHistoria);
 
   const esAdministrador = useMemo(() => {
     const area = (usuarioActual?.area || '').toLowerCase();
     return area === 'administracion';
   }, [usuarioActual?.area]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const cargarAdmision = async () => {
-      try {
-        const res = await fetch('/api/admision', { method: 'GET', cache: 'no-store' });
-        if (!res.ok) return;
-        const body = await res.json().catch(() => []);
+  const cargarBackend = useCallback(async () => {
+    try {
+      const [admRes, pacRes] = await Promise.all([
+        fetch('/api/admision', { method: 'GET', cache: 'no-store' }),
+        fetch('/api/paciente', { method: 'GET', cache: 'no-store' }),
+      ]);
+
+      if (admRes.ok) {
+        const body = await admRes.json().catch(() => []);
         const rows: AdmisionApiItem[] = Array.isArray(body)
           ? body.filter((x): x is AdmisionApiItem => !!x && typeof x === 'object')
           : [];
         const map: Record<string, AdmisionApiItem> = {};
-        // Último registro por DNI gana (se asume más reciente por orden de inserción).
         for (let i = rows.length - 1; i >= 0; i -= 1) {
           const row = rows[i];
           const dni = normalizarDni(row.dni ?? row.numero_documento ?? '');
           if (!dni || map[dni]) continue;
           map[dni] = row;
         }
-        if (!cancelled) setAdmisionByDni(map);
-      } catch {
-        // mantener datos actuales
+        setAdmisionByDni(map);
       }
-    };
-    void cargarAdmision();
-    return () => {
-      cancelled = true;
-    };
-  }, [historias.length]);
+
+      if (pacRes.ok) {
+        const body = await pacRes.json().catch(() => []);
+        const filas = filasDesdeRespuestaListado(body);
+        const map: Record<string, PacienteApiItem> = {};
+        for (const row of filas) {
+          const dni = normalizarDni(row.numero_documento ?? row.dni ?? '');
+          if (!dni || map[dni]) continue;
+          map[dni] = row as PacienteApiItem;
+        }
+        sincronizarTiposDocumentoEnHistorias(
+          historias,
+          mapaTipoDocumentoPorNumero(filas),
+          updateHistoria
+        );
+        setPacienteByDni(map);
+      }
+    } catch {
+      /* mantener datos actuales */
+    }
+  }, [historias, updateHistoria]);
+
+  useEffect(() => {
+    void cargarBackend();
+  }, [cargarBackend]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('nuevo') === '1') {
+      setMostrarNuevo(true);
+      setMensajeNuevo(null);
+    }
+  }, []);
+
+  const cerrarNuevoPaciente = () => {
+    setMostrarNuevo(false);
+    setMensajeNuevo(null);
+  };
+
+  const onPacienteRegistrado = async (data: PacienteAdmisionCompletado) => {
+    await cargarBackend();
+    const dni = data.dni.trim();
+    setMensajeNuevo({
+      tipo: 'ok',
+      texto: `Paciente registrado: ${data.nombrePaciente} ${data.apellidoPaterno}. Puede continuar con el seguimiento clínico.`,
+    });
+    setMostrarNuevo(false);
+    router.push(`/dashboard/historias-clinicas/nueva?dni=${encodeURIComponent(dni)}`);
+  };
 
   const pacientesData = useMemo<Paciente[]>(() => {
     const historiaById = new Map<number, HistoriaClinica>();
@@ -209,36 +287,74 @@ export default function PacientesPage() {
 
     const dnis = new Set<string>([
       ...Object.keys(admisionByDni),
+      ...Object.keys(pacienteByDni),
       ...historias.map((h) => normalizarDni(h.dni)).filter(Boolean),
     ]);
 
     return Array.from(dnis).map((dniNorm, idx) => {
       const historia = historias.find((h) => normalizarDni(h.dni) === dniNorm);
       const adm = admisionByDni[dniNorm];
+      const pac = pacienteByDni[dniNorm];
+      const nombreDesdePaciente = [pac?.nombre, pac?.paterno, pac?.materno].filter(Boolean).join(' ').trim();
       const nombreDesdeAdm = [adm?.name, adm?.lastname || adm?.apellido_paterno, adm?.apellido_materno]
         .filter(Boolean)
         .join(' ')
         .trim();
-      const nombreFinal = normalizarNombreCompleto(nombreDesdeAdm || historia?.paciente || `Paciente ${dniNorm}`);
+      const nombreFinal = normalizarNombreCompleto(
+        nombreDesdePaciente || nombreDesdeAdm || historia?.paciente || `Paciente ${dniNorm}`
+      );
       const partes = splitNombreCompleto(nombreFinal);
       const resumenCitas = obtenerCitasPacientePorDni(dniNorm, citas);
-      const edadAdm = Number.parseInt(String(adm?.age ?? ''), 10);
+      const fechaNacIso =
+        normalizarFechaNacimientoIso(pac?.fecha_nacimiento) ||
+        normalizarFechaNacimientoIso(adm?.birthdate);
+      let edadFinal = 0;
+      if (fechaNacIso) {
+        edadFinal = calcularEdadDesdeFechaNacimiento(fechaNacIso);
+      }
+      if (!edadFinal) {
+        const edadPac = Number.parseInt(String(pac?.edad ?? ''), 10);
+        if (Number.isFinite(edadPac) && edadPac > 0) edadFinal = edadPac;
+      }
+      if (!edadFinal) {
+        const edadAdm = Number.parseInt(String(adm?.age ?? ''), 10);
+        if (Number.isFinite(edadAdm) && edadAdm > 0) edadFinal = edadAdm;
+      }
+      if (!edadFinal && historia?.edad) edadFinal = historia.edad;
       const idFallback = Number.parseInt(dniNorm.slice(-8), 10) || idx + 1;
       const ultSeg = ultimoSeguimientoByDni.get(dniNorm);
       const diagnosticoDesdeSeg = String(ultSeg?.evaluacion ?? '').trim();
       const diagnosticoDesdeHistoria = String(historia?.diagnostico ?? '').trim();
       const terapeutaDesdeSeg = String(ultSeg?.medico ?? '').trim();
       const terapeutaDesdeHistoria = String(historia?.terapeuta ?? '').trim();
+      const tipoDocumento =
+        extraerCodigoTipoDocDeRow(pac as Record<string, unknown>) ||
+        extraerCodigoTipoDocDeRow(adm as Record<string, unknown>) ||
+        (historia?.tipoDocumento ? historia.tipoDocumento.trim().toUpperCase() : '') ||
+        'DNI';
       return {
         id: historia?.id ?? idFallback,
         historiaId: historia?.id,
         nombres: partes.nombres,
         apellidos: partes.apellidos,
-        edad: Number.isFinite(edadAdm) ? edadAdm : (historia?.edad ?? 0),
+        edad: edadFinal,
+        tipoDocumento,
         dni: historia?.dni || dniNorm,
-        fechaNacimiento: adm?.birthdate || '-',
-        telefono: String(adm?.phone ?? '').trim() || historia?.telefono || '-',
-        email: String(adm?.email ?? '').trim() || historia?.email || '-',
+        fechaNacimiento: fechaNacIso
+          ? formatearFechaNacimientoDdMmYyyy(fechaNacIso)
+          : adm?.birthdate
+            ? formatearFechaNacimientoDdMmYyyy(adm.birthdate)
+            : '-',
+        telefono:
+          String(adm?.phone ?? '').trim() ||
+          String(pac?.telefono ?? '').trim() ||
+          historia?.telefono ||
+          '-',
+        email:
+          String(adm?.email ?? '').trim() ||
+          String(pac?.correo ?? '').trim() ||
+          historia?.email ||
+          '-',
         distrito: String(adm?.addres ?? adm?.address ?? '').trim() || historia?.distrito || '-',
         diagnostico: diagnosticoDesdeSeg || diagnosticoDesdeHistoria || '-',
         terapeuta: terapeutaDesdeSeg || terapeutaDesdeHistoria || '-',
@@ -248,7 +364,7 @@ export default function PacientesPage() {
         sesiones: historia ? sesionesPorHistoria(historia.id, seguimientos) : 0,
       };
     });
-  }, [historias, seguimientos, citas, admisionByDni]);
+  }, [historias, seguimientos, citas, admisionByDni, pacienteByDni]);
 
   const pacientesFiltrados = useMemo(() => {
     const filtrados = pacientesData.filter((p) => {
@@ -271,10 +387,42 @@ export default function PacientesPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Pacientes</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Gestión unificada: los pacientes se sincronizan automáticamente con Historias Clínicas.
+            Registre pacientes con validación y admisión; el seguimiento clínico se realiza en Historias Clínicas.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => (mostrarNuevo ? cerrarNuevoPaciente() : setMostrarNuevo(true))}
+          className={`px-5 py-2.5 rounded-xl text-sm font-medium shadow-sm shrink-0 transition-all ${
+            mostrarNuevo
+              ? 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
+              : 'bg-green-600 text-white hover:bg-green-700'
+          }`}
+        >
+          {mostrarNuevo ? 'Cerrar formulario' : '+ Agregar nuevo paciente'}
+        </button>
       </div>
+
+      {mensajeNuevo && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            mensajeNuevo.tipo === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          {mensajeNuevo.texto}
+        </div>
+      )}
+
+      {mostrarNuevo && (
+        <div className="bg-white rounded-2xl border border-green-200 shadow-sm p-4 md:p-6">
+          <PacienteValidacionAdmisionWizard
+            onCompletado={(data) => void onPacienteRegistrado(data)}
+            onCancelar={cerrarNuevoPaciente}
+          />
+        </div>
+      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
@@ -304,7 +452,7 @@ export default function PacientesPage() {
           </svg>
           <input
             type="text"
-            placeholder="Buscar por nombre o DNI..."
+            placeholder="Buscar por nombre o documento..."
             value={buscar}
             onChange={(e) => setBuscar(e.target.value)}
             className="flex-1 text-sm outline-none bg-transparent"
@@ -356,7 +504,7 @@ export default function PacientesPage() {
                         </div>
                         <div>
                           <p className="font-medium text-gray-700">{p.nombres} {p.apellidos}</p>
-                          <p className="text-xs text-gray-400">DNI: {p.dni}</p>
+                          <p className="text-xs text-gray-400">{p.tipoDocumento}: {p.dni}</p>
                         </div>
                       </div>
                     </td>
@@ -391,7 +539,7 @@ export default function PacientesPage() {
 
                 <div className="space-y-3">
                   {[
-                    { label: 'DNI', value: selectedPaciente.dni },
+                    { label: selectedPaciente.tipoDocumento || 'DNI', value: selectedPaciente.dni },
                     { label: 'Fecha de nacimiento', value: selectedPaciente.fechaNacimiento },
                     { label: 'Edad', value: `${selectedPaciente.edad} años` },
                     { label: 'Teléfono', value: selectedPaciente.telefono },

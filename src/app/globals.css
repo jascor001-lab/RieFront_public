@@ -502,4 +502,12 @@ body {
   .dashboard-panel-enter {
     animation: none;
   }
+
+  .animate-tab-in,
+  .animate-tab-slide-forward,
+  .animate-tab-slide-back,
+  .animate-tab-crossfade,
+  .animate-page-enter {
+    animation: none !important;
+  }
 }

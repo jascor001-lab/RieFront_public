@@ -1,12 +1,27 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
-import AddressMapPicker from '@/components/pacientes/AddressMapPicker';
 
-type TabType = 'admision' | 'triaje' | 'clinicos';
+const AddressMapPicker = dynamic(() => import('@/components/pacientes/AddressMapPicker'), {
+  ssr: false,
+  loading: () => (
+    <div className="h-[220px] w-full rounded-xl bg-gray-100 animate-pulse flex items-center justify-center text-sm text-gray-500">
+      Cargando mapa…
+    </div>
+  ),
+});
+import {
+  calcularEdadDesdeFechaNacimiento,
+  esCodigoDni,
+  parseTiposDocumentoApi,
+  type TipoDocumentoItem,
+} from '@/lib/tipoDocumento';
+
+type TabType = 'admision' | 'registro';
 
 export default function EditarHistoriaPage() {
   const router = useRouter();
@@ -15,6 +30,8 @@ export default function EditarHistoriaPage() {
   
   const { historias, updateHistoria } = useHistoriasStore();
   const [activeTab, setActiveTab] = useState<TabType>('admision');
+  const [tiposDocumento, setTiposDocumento] = useState<TipoDocumentoItem[]>([]);
+  const [cargandoTipos, setCargandoTipos] = useState(true);
 
   const [formData, setFormData] = useState({
     codigo: '',
@@ -22,7 +39,8 @@ export default function EditarHistoriaPage() {
     nombrePaciente: '',
     apellidoPaterno: '',
     apellidoMaterno: '',
-    tipoDocumento: 'DNI' as 'DNI' | 'CE',
+    tipoDocumento: 'DNI',
+    tipoDocumentoId: 0,
     dni: '',
     fechaNacimiento: '', // Solo almacenamos edad pero podemos pedirla si se necesita
     sexo: 'Femenino',
@@ -32,19 +50,43 @@ export default function EditarHistoriaPage() {
     direccion: '',
     direccionLat: '',
     direccionLng: '',
-    // Triaje
+    // Consulta (seguimiento)
     peso: '',
     talla: '',
     temperatura: '',
     imc: '',
-    condicionInmunologica: '',
-    enfermedadesHereditarias: '',
+    motivoConsulta: '',
     medicamentos: '',
-    diagnostico: '',
-    doctorEspecialista: '', // Guardado como terapeuta
-    fechaPrimeraConsulta: new Date().toISOString().split('T')[0],
-    resumenClinico: '',
   });
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const urls = [
+          '/api/tablas-maestras/tipo-documento/activos',
+          '/api/tablas-maestras/tipo-documento',
+        ];
+        let lista: TipoDocumentoItem[] = [];
+        for (const url of urls) {
+          const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+          if (!res.ok) continue;
+          const body = await res.json().catch(() => []);
+          lista = parseTiposDocumentoApi(body);
+          if (lista.length > 0) break;
+        }
+        if (cancelled || lista.length === 0) return;
+        setTiposDocumento(lista);
+      } catch {
+        /* mantener fallback */
+      } finally {
+        if (!cancelled) setCargandoTipos(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (idStr) {
@@ -58,13 +100,12 @@ export default function EditarHistoriaPage() {
         const apeMaterno = partesNombre.slice(2).join(' ') || '';
 
         // Intentar parsear motivo y antecedentes basados en la plantilla de creación
-        let inmunologica = '';
-        let hereditarias = '';
+        let motivoConsulta = '';
         if (historia.motivo) {
-          const mInmuno = historia.motivo.match(/Inmuno:\s*(.*?)(\n|$)/);
-          const mHered = historia.motivo.match(/Hereditarias:\s*(.*)/);
-          if (mInmuno) inmunologica = mInmuno[1];
-          if (mHered) hereditarias = mHered[1];
+          const mMotivo =
+            historia.motivo.match(/Motivo:\s*(.*?)(\n|$)/) ??
+            historia.motivo.match(/Inmuno:\s*(.*?)(\n|$)/);
+          if (mMotivo) motivoConsulta = mMotivo[1];
         }
 
         let sexo = 'Femenino';
@@ -89,13 +130,16 @@ export default function EditarHistoriaPage() {
           }
         }
 
+        const codigoTipo = (historia.tipoDocumento || 'DNI').toUpperCase();
+        const tipoEncontrado = tiposDocumento.find((t) => t.codigo === codigoTipo);
         setFormData({
           codigo: historia.codigo,
           estado: historia.estado,
           nombrePaciente: nombre,
           apellidoPaterno: apePaterno,
           apellidoMaterno: apeMaterno,
-          tipoDocumento: historia.tipoDocumento || 'DNI',
+          tipoDocumento: codigoTipo,
+          tipoDocumentoId: tipoEncontrado?.id ?? 0,
           dni: historia.dni || '',
           fechaNacimiento: '', // No guardada en la store de forma explícita
           sexo: historia.genero || sexo,
@@ -109,52 +153,67 @@ export default function EditarHistoriaPage() {
           talla,
           temperatura,
           imc,
-          condicionInmunologica: inmunologica,
-          enfermedadesHereditarias: hereditarias,
+          motivoConsulta,
           medicamentos,
-          diagnostico: historia.diagnostico || '',
-          doctorEspecialista: historia.terapeuta || '',
-          fechaPrimeraConsulta: historia.fechaPrimeraConsulta || new Date().toISOString().split('T')[0],
-          resumenClinico: historia.resumenClinico || '',
         });
       }
     }
-  }, [idStr, historias]);
+  }, [idStr, historias, tiposDocumento]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
+    if (name === 'tipoDocumentoId') {
+      const id = Number.parseInt(value, 10);
+      const tipo = tiposDocumento.find((t) => t.id === id);
+      setFormData((prev) => ({
+        ...prev,
+        tipoDocumentoId: Number.isFinite(id) ? id : prev.tipoDocumentoId,
+        tipoDocumento: tipo?.codigo ?? prev.tipoDocumento,
+      }));
+      return;
+    }
+    if (name === 'fechaNacimiento') {
+      const edadCalc = value ? String(calcularEdadDesdeFechaNacimiento(value)) : '';
+      setFormData((prev) => ({
+        ...prev,
+        fechaNacimiento: value,
+        edad: edadCalc,
+      }));
+      return;
+    }
     setFormData(prev => ({ ...prev, [name]: value }));
   };
+
+  const esDniActual = esCodigoDni(formData.tipoDocumento);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    const motivoText = `[Registro]\nInmuno: ${formData.condicionInmunologica}\nHereditarias: ${formData.enfermedadesHereditarias}`;
+    const motivoText = `[Consulta]\nMotivo: ${formData.motivoConsulta}`;
     const antecedentesText = `Género: ${formData.sexo}\nMedicamentos: ${formData.medicamentos}\nTriaje: Peso ${formData.peso}kg, Talla ${formData.talla}m, Temp ${formData.temperatura}°C, IMC ${formData.imc}`;
-    const resumenClinico = formData.resumenClinico.trim() || `Dx: ${formData.diagnostico}. Dr(a): ${formData.doctorEspecialista}. Estado: ${formData.estado}.`;
-
     const now = new Date();
     const fechaRegistro = `${now.getDate().toString().padStart(2, '0')}/${(now.getMonth() + 1).toString().padStart(2, '0')}/${now.getFullYear()}`;
 
     const historiaId = parseInt(idStr as string, 10);
-    
+    const historia = historias.find((h) => h.id === historiaId);
+
     updateHistoria(historiaId, {
       paciente: `${formData.nombrePaciente} ${formData.apellidoPaterno} ${formData.apellidoMaterno}`.trim(),
       edad: Number(formData.edad),
       tipoDocumento: formData.tipoDocumento,
       dni: formData.dni,
-      terapeuta: formData.doctorEspecialista || 'Sin asignar',
+      terapeuta: historia?.terapeuta || 'Sin asignar',
       distrito: formData.direccion,
-      diagnostico: formData.diagnostico,
+      diagnostico: historia?.diagnostico || 'Pendiente',
       estado: formData.estado,
       ultimaActualizacion: fechaRegistro,
       motivo: motivoText,
       antecedentes: antecedentesText,
-      resumenClinico,
+      resumenClinico: historia?.resumenClinico,
       genero: formData.sexo,
       telefono: formData.telefono,
       email: formData.email,
-      fechaPrimeraConsulta: formData.fechaPrimeraConsulta,
+      fechaPrimeraConsulta: historia?.fechaPrimeraConsulta,
     });
 
     router.push(`/dashboard/historias-clinicas`);
@@ -186,16 +245,10 @@ export default function EditarHistoriaPage() {
           Admisión
         </button>
         <button
-          onClick={() => setActiveTab('triaje')}
-          className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${activeTab === 'triaje' ? 'border-green-600 text-green-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+          onClick={() => setActiveTab('registro')}
+          className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${activeTab === 'registro' ? 'border-green-600 text-green-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
         >
-          Seguimiento-Triaje
-        </button>
-        <button
-          onClick={() => setActiveTab('clinicos')}
-          className={`px-6 py-3 text-sm font-medium transition-colors border-b-2 ${activeTab === 'clinicos' ? 'border-green-600 text-green-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
-        >
-          Datos Clínicos
+          Seguimiento — Consulta
         </button>
       </div>
 
@@ -225,12 +278,35 @@ export default function EditarHistoriaPage() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Documento de Identidad</label>
                   <div className="flex bg-gray-50/50 rounded-xl border border-gray-200 overflow-hidden focus-within:ring-2 focus-within:ring-green-500 focus-within:border-green-500 transition-colors">
-                    <select name="tipoDocumento" value={formData.tipoDocumento} onChange={handleChange} className="bg-transparent border-none py-2.5 pl-3 pr-8 text-sm text-gray-700 focus:ring-0 cursor-pointer">
-                      <option value="DNI">DNI</option>
-                      <option value="CE">C.E.</option>
+                    <select
+                      name="tipoDocumentoId"
+                      value={formData.tipoDocumentoId}
+                      onChange={handleChange}
+                      disabled={cargandoTipos || tiposDocumento.length === 0}
+                      className="bg-transparent border-none py-2.5 pl-3 pr-8 text-sm text-gray-700 focus:ring-0 cursor-pointer min-w-[6rem]"
+                    >
+                      {tiposDocumento.length === 0 ? (
+                        <option value={formData.tipoDocumentoId}>{formData.tipoDocumento || 'DNI'}</option>
+                      ) : (
+                        tiposDocumento.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.codigo}
+                          </option>
+                        ))
+                      )}
                     </select>
                     <div className="w-px bg-gray-200"></div>
-                    <input required name="dni" value={formData.dni} onChange={handleChange} placeholder={formData.tipoDocumento === 'DNI' ? '8 dígitos' : 'Alfanumérico'} className="w-full text-sm border-none bg-transparent py-2.5 px-3 focus:ring-0" maxLength={formData.tipoDocumento === 'DNI' ? 8 : 15} pattern={formData.tipoDocumento === 'DNI' ? "\\d{8}" : undefined} title={formData.tipoDocumento === 'DNI' ? "Debe contener 8 dígitos numéricos" : "Número de carnet de extranjería"} />
+                    <input
+                      required
+                      name="dni"
+                      value={formData.dni}
+                      onChange={handleChange}
+                      placeholder={esDniActual ? '8 dígitos' : 'Alfanumérico'}
+                      className="w-full text-sm border-none bg-transparent py-2.5 px-3 focus:ring-0"
+                      maxLength={esDniActual ? 8 : 15}
+                      pattern={esDniActual ? '\\d{8}' : undefined}
+                      title={esDniActual ? 'Debe contener 8 dígitos numéricos' : `Número de ${formData.tipoDocumento || 'documento'}`}
+                    />
                   </div>
                 </div>
                 <div>
@@ -246,7 +322,13 @@ export default function EditarHistoriaPage() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Edad</label>
-                  <input name="edad" value={formData.edad} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
+                  <input
+                    readOnly
+                    name="edad"
+                    value={formData.edad}
+                    className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-100/80 text-gray-700 cursor-default"
+                    title="Se calcula al elegir la fecha de nacimiento"
+                  />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Teléfono</label>
@@ -273,27 +355,30 @@ export default function EditarHistoriaPage() {
                 />
               </div>
               <div className="flex justify-end pt-4">
-                <button type="button" onClick={() => setActiveTab('triaje')} className="bg-green-600 text-white px-6 py-2 rounded-xl text-sm">Siguiente: Triaje</button>
+                <button type="button" onClick={() => setActiveTab('registro')} className="bg-green-600 text-white px-6 py-2 rounded-xl text-sm">Siguiente: Consulta</button>
               </div>
             </section>
           )}
 
-          {/* TAB 2: TRIAJE */}
-          {activeTab === 'triaje' && (
+          {activeTab === 'registro' && (
             <section className="space-y-6 animate-in fade-in duration-300">
-              <h3 className="text-lg font-bold text-gray-800 border-b pb-2">Acta de Seguimiento-Triaje</h3>
+              <h3 className="text-lg font-bold text-gray-800 border-b pb-2">Seguimiento clínico — Consulta</h3>
               
               {/* Vista previa de Admisión */}
               {formData.dni && (
                 <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
                   <div className="col-span-full font-bold text-blue-800 uppercase tracking-tight">Resumen de Admisión:</div>
                   <p className="col-span-2"><span className="font-semibold">Paciente:</span> {formData.nombrePaciente || '---'} {formData.apellidoPaterno} {formData.apellidoMaterno}</p>
-                  <p><span className="font-semibold">Documento:</span> {formData.dni || '---'}</p>
+                  <p><span className="font-semibold">{formData.tipoDocumento || 'Documento'}:</span> {formData.dni || '---'}</p>
                   <p><span className="font-semibold">Edad/Sexo:</span> {formData.edad || '--'} años, {formData.sexo || '--'}</p>
                 </div>
               )}
 
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+              <div className="space-y-4">
+                <h4 className="text-base font-semibold text-gray-800 border-b border-gray-100 pb-2">
+                  Signos vitales
+                </h4>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Peso (kg)</label>
                   <input name="peso" value={formData.peso} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
@@ -310,61 +395,26 @@ export default function EditarHistoriaPage() {
                   <label className="block text-sm font-medium text-gray-700 mb-1">IMC</label>
                   <input name="imc" value={formData.imc} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
                 </div>
-              </div>
-              <div className="grid grid-cols-1 gap-6">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Condición Inmunológica</label>
-                  <input name="condicionInmunologica" value={formData.condicionInmunologica} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" placeholder="Alergias, vacunas, etc." />
                 </div>
+              </div>
+
+              <div className="space-y-4">
+                <h4 className="text-base font-semibold text-gray-800 border-b border-gray-100 pb-2">
+                  Acta de Antecedentes
+                </h4>
+                <div className="grid grid-cols-1 gap-6">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Enfermedades Hereditarias</label>
-                  <input name="enfermedadesHereditarias" value={formData.enfermedadesHereditarias} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Motivo de consulta</label>
+                  <input name="motivoConsulta" value={formData.motivoConsulta} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" placeholder="Motivo de la atención, síntomas principales…" />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Medicamentos Administrados Regularmente</label>
                   <textarea name="medicamentos" value={formData.medicamentos} onChange={handleChange} rows={2} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
                 </div>
-              </div>
-              <div className="flex justify-between pt-4">
-                <button type="button" onClick={() => setActiveTab('admision')} className="text-gray-600 text-sm font-medium">Anterior</button>
-                <button type="button" onClick={() => setActiveTab('clinicos')} className="bg-green-600 text-white px-6 py-2 rounded-xl text-sm">Siguiente: Datos Clínicos</button>
-              </div>
-            </section>
-          )}
-
-          {/* TAB 3: DATOS CLÍNICOS (CONSOLIDADO) */}
-          {activeTab === 'clinicos' && (
-            <section className="space-y-6 animate-in fade-in duration-300">
-              <div className="flex justify-between items-center border-b pb-2">
-                <h3 className="text-lg font-bold text-gray-800">Datos Clínicos</h3>
-                <span className="text-xs font-mono font-bold bg-green-100 text-green-700 px-3 py-1 rounded-full">{formData.codigo}</span>
-              </div>
-
-              {/* Vista previa de lo que viene de Admisión y Triaje */}
-              <div className="bg-blue-50 border border-blue-100 rounded-xl p-4 grid grid-cols-2 md:grid-cols-3 gap-4 text-xs">
-                <div className="col-span-full font-bold text-blue-800 uppercase tracking-tight">Resumen de Admisión y Triaje:</div>
-                <p><span className="font-semibold">Paciente:</span> {formData.nombrePaciente || '---'} {formData.apellidoPaterno} {formData.apellidoMaterno}</p>
-                <p><span className="font-semibold">DNI:</span> {formData.dni || '---'}</p>
-                <p><span className="font-semibold">Edad:</span> {formData.edad || '---'} años</p>
-                <p><span className="font-semibold">Peso/Talla:</span> {formData.peso}kg / {formData.talla}m</p>
-                <p><span className="font-semibold">IMC:</span> {formData.imc || '---'}</p>
-                <p className="col-span-2"><span className="font-semibold">Medicación:</span> {formData.medicamentos || 'Ninguno'}</p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Diagnóstico Primario</label>
-                  <input required name="diagnostico" value={formData.diagnostico} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
                 </div>
+              </div>
+              <div className="grid grid-cols-1 gap-6 pt-2">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Doctor/Especialista</label>
-                  <input required name="doctorEspecialista" value={formData.doctorEspecialista} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de Primera Consulta</label>
-                  <input type="date" name="fechaPrimeraConsulta" value={formData.fechaPrimeraConsulta} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
-                </div>
-                <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-1">Estado de Historia Clínica</label>
                   <select name="estado" value={formData.estado} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50">
                     <option value="Activa">Activa</option>
@@ -372,30 +422,15 @@ export default function EditarHistoriaPage() {
                     <option value="Cerrada">Cerrada</option>
                   </select>
                 </div>
-                <div className="md:col-span-2">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Resumen Clínico</label>
-                  <textarea
-                    name="resumenClinico"
-                    value={formData.resumenClinico}
-                    onChange={handleChange}
-                    rows={3}
-                    className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50"
-                    placeholder="Resumen corto de datos clínicos para mostrar en historial."
-                  />
-                </div>
               </div>
 
-              <div className="flex justify-between pt-8 border-t">
-                <button type="button" onClick={() => setActiveTab('triaje')} className="text-gray-600 text-sm font-medium">Regresar a Triaje</button>
-                <div className="flex gap-3">
-                  <Link href="/dashboard/historias-clinicas" className="px-5 py-2.5 text-gray-500 text-sm">Cancelar</Link>
-                  <button type="submit" className="px-8 py-2.5 bg-green-600 text-white rounded-xl text-sm font-bold shadow-lg hover:bg-green-700">
-                    Guardar Cambios
-                  </button>
-                </div>
+              <div className="flex justify-between pt-4">
+                <button type="button" onClick={() => setActiveTab('admision')} className="text-gray-600 text-sm font-medium">Anterior</button>
+                <button type="submit" className="bg-green-600 text-white px-6 py-2 rounded-xl text-sm">Guardar Cambios</button>
               </div>
             </section>
           )}
+
         </div>
       </form>
     </div>

@@ -13,6 +13,12 @@ import {
   type EvolucionApiItem,
 } from '@/lib/evolucionBd';
 import { exportarPdfHistoriaClinica } from '@/lib/historiaClinicaPdf';
+import {
+  fetchMapaTipoDocumentoPorNumero,
+  sincronizarTiposDocumentoEnHistorias,
+} from '@/lib/tipoDocumento';
+import { useHistoriasSync } from '@/hooks/useHistoriasSync';
+import { extractFilasApi, nombrePacienteDesdeFila } from '@/lib/backendSync';
 
 const estadoStyles: Record<string, string> = {
   Activa: 'bg-green-100 text-green-700',
@@ -83,15 +89,27 @@ function construirBloquePorEvolucion(
 
 export default function HistoriasClinicasPage() {
   const historiasDataStore = useHistoriasStore((state) => state.historias);
+  const updateHistoria = useHistoriasStore((state) => state.updateHistoria);
+  const { cargando: cargandoHistorias, errorSync, refrescar } = useHistoriasSync();
 
-  // Últimos 6 registros agregados (por fecha de creación descendente).
   const historiasData = useMemo(
     () =>
-      [...historiasDataStore]
-        .sort((a, b) => parseFechaIngresoMs(b.fechaIngreso) - parseFechaIngresoMs(a.fechaIngreso))
-        .slice(0, 6),
+      [...historiasDataStore].sort(
+        (a, b) => parseFechaIngresoMs(b.fechaIngreso) - parseFechaIngresoMs(a.fechaIngreso)
+      ),
     [historiasDataStore]
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchMapaTipoDocumentoPorNumero().then((mapa) => {
+      if (!cancelled) sincronizarTiposDocumentoEnHistorias(historiasDataStore, mapa, updateHistoria);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historiasDataStore.length, updateHistoria]);
 
   const [filtroEstado, setFiltroEstado] = useState<string>('Todas');
   const [selectedHistoria, setSelectedHistoria] = useState<HistoriaClinica | null>(null);
@@ -101,7 +119,7 @@ export default function HistoriasClinicasPage() {
   const [evoluciones, setEvoluciones] = useState<EvolucionApiItem[]>([]);
   const [cargandoEvoluciones, setCargandoEvoluciones] = useState(false);
   const [admisionDetalle, setAdmisionDetalle] = useState<Record<string, unknown> | null>(null);
-  const [triajeDetalle, setTriajeDetalle] = useState<Record<string, unknown> | null>(null);
+  const [registroInicialDetalle, setRegistroInicialDetalle] = useState<Record<string, unknown> | null>(null);
   const [cargandoContextoBackend, setCargandoContextoBackend] = useState(false);
   const [evolucionSeleccionIndex, setEvolucionSeleccionIndex] = useState<number | null>(null);
   const [generandoPdf, setGenerandoPdf] = useState<'individual' | 'completo' | null>(null);
@@ -118,16 +136,16 @@ export default function HistoriasClinicasPage() {
   const tabs = [
     { key: 'resumen', label: 'Resumen clínico' },
     { key: 'admision', label: 'Admisión' },
-    { key: 'triaje', label: 'Triaje' },
+    { key: 'registro', label: 'Consulta' },
     { key: 'diagnostico', label: 'Diagnóstico' },
     { key: 'tratamiento', label: 'Tratamiento' },
-    { key: 'evolucion', label: 'Evolución' },
+    { key: 'observacion', label: 'Observación' },
   ];
 
   useEffect(() => {
     if (!selectedHistoria?.dni?.trim()) {
       setAdmisionDetalle(null);
-      setTriajeDetalle(null);
+      setRegistroInicialDetalle(null);
       return;
     }
     let cancelado = false;
@@ -136,38 +154,59 @@ export default function HistoriasClinicasPage() {
 
     (async () => {
       try {
-        const [admRes, triajeRes] = await Promise.all([
+        const [admRes, registroRes] = await Promise.all([
           fetch('/api/admision', { method: 'GET', cache: 'no-store' }),
-          fetch(`/api/triaje/dni/${encodeURIComponent(dni)}`, { method: 'GET', cache: 'no-store' }),
+          fetch(`/api/seguimiento/registro-inicial/dni/${encodeURIComponent(dni)}`, {
+            method: 'GET',
+            cache: 'no-store',
+          }),
         ]);
 
+        let filaDetalle: Record<string, unknown> | null = null;
         if (!cancelado && admRes.ok) {
           const body = await admRes.json().catch(() => []);
-          const rows = Array.isArray(body)
-            ? body.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
-            : [];
-          const byDni = rows.find(
-            (row) => String(row.dni ?? row.numero_documento ?? '').replace(/\D/g, '') === dni.replace(/\D/g, '')
-          ) ?? null;
-          setAdmisionDetalle(byDni);
+          const rows = extractFilasApi(body);
+          filaDetalle =
+            rows.find(
+              (row) =>
+                String(row.dni ?? row.numero_documento ?? '')
+                  .replace(/\D/g, '')
+                  .trim() === dni.replace(/\D/g, '').trim()
+            ) ?? null;
         }
 
-        if (!cancelado && triajeRes.ok) {
-          const body = await triajeRes.json().catch(() => null);
+        if (!cancelado && !filaDetalle) {
+          const pacRes = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
+          if (pacRes.ok) {
+            const pacBody = await pacRes.json().catch(() => []);
+            const pacRows = extractFilasApi(pacBody);
+            filaDetalle =
+              pacRows.find(
+                (row) =>
+                  String(row.numero_documento ?? row.dni ?? '')
+                    .replace(/\D/g, '')
+                    .trim() === dni.replace(/\D/g, '').trim()
+              ) ?? null;
+          }
+        }
+        if (!cancelado) setAdmisionDetalle(filaDetalle);
+
+        if (!cancelado && registroRes.ok) {
+          const body = await registroRes.json().catch(() => null);
           if (body && typeof body === 'object' && !Array.isArray(body)) {
             const b = body as Record<string, unknown>;
             if (b.data && typeof b.data === 'object' && !Array.isArray(b.data)) {
-              setTriajeDetalle(b.data as Record<string, unknown>);
+              setRegistroInicialDetalle(b.data as Record<string, unknown>);
             } else {
-              setTriajeDetalle(b);
+              setRegistroInicialDetalle(b);
             }
           } else if (Array.isArray(body)) {
             const first = body.find((x) => x && typeof x === 'object' && !Array.isArray(x)) as
               | Record<string, unknown>
               | undefined;
-            setTriajeDetalle(first ?? null);
+            setRegistroInicialDetalle(first ?? null);
           } else {
-            setTriajeDetalle(null);
+            setRegistroInicialDetalle(null);
           }
         }
       } finally {
@@ -257,7 +296,7 @@ export default function HistoriasClinicasPage() {
         if (evolucionSeleccionIndex === null || !evoluciones[evolucionSeleccionIndex]) {
           setPdfStatus({
             tipo: 'error',
-            mensaje: 'Selecciona una evolución antes de descargar el PDF individual.',
+            mensaje: 'Selecciona una observación antes de descargar el PDF individual.',
           });
           return;
         }
@@ -333,7 +372,11 @@ export default function HistoriasClinicasPage() {
       }
       case 'admision':
         return [
-          `Paciente: ${f(admisionDetalle?.name, h.paciente)}`,
+          `Paciente: ${f(
+            admisionDetalle ? nombrePacienteDesdeFila(admisionDetalle) : '',
+            admisionDetalle?.name,
+            h.paciente
+          )}`,
           `Documento: ${h.tipoDocumento || 'DNI'} ${f(admisionDetalle?.dni, admisionDetalle?.numero_documento, h.dni)}`,
           `Nacimiento: ${f(admisionDetalle?.birthdate)}`,
           `Edad: ${f(admisionDetalle?.age, h.edad)} años`,
@@ -343,15 +386,31 @@ export default function HistoriasClinicasPage() {
           `Dirección: ${f(admisionDetalle?.addres, admisionDetalle?.address, h.distrito)}`,
           `Fecha admisión: ${f(admisionDetalle?.fecha, admisionDetalle?.fecha_admision, h.fechaIngreso)}`,
         ].join('\n');
-      case 'triaje':
+      case 'registro':
         return [
-          `Peso: ${f(triajeDetalle?.peso)}`,
-          `Talla: ${f(triajeDetalle?.talla)}`,
-          `Temperatura: ${f(triajeDetalle?.temperatura)}`,
-          `IMC: ${f(triajeDetalle?.imc)}`,
-          `Condición inmunológica: ${f(triajeDetalle?.condicion_inmunologica, triajeDetalle?.condicioninmunologica)}`,
-          `Enfermedades hereditarias: ${f(triajeDetalle?.enfermedades_hereditarias, triajeDetalle?.enfermedadeshereditarias)}`,
-          `Medicamentos: ${f(triajeDetalle?.medicamentos)}`,
+          '— Signos vitales —',
+          `Peso: ${f(registroInicialDetalle?.peso)}`,
+          `Talla: ${f(registroInicialDetalle?.talla)}`,
+          `Temperatura: ${f(registroInicialDetalle?.temperatura)}`,
+          `IMC: ${f(registroInicialDetalle?.imc)}`,
+          '',
+          '— Antecedentes —',
+          `Motivo de consulta: ${f(registroInicialDetalle?.motivo_consulta, registroInicialDetalle?.motivoconsulta, registroInicialDetalle?.condicion_inmunologica, registroInicialDetalle?.condicioninmunologica)}`,
+          `Tipo de alergia: ${f(
+            registroInicialDetalle?.tipo_alergia,
+            Array.isArray(registroInicialDetalle?.medic_adminis_antes)
+              ? (registroInicialDetalle!.medic_adminis_antes as string[])
+                  .map(String)
+                  .find((line) => /^Tipo de alergia:/i.test(line))
+                  ?.replace(/^Tipo de alergia:\s*/i, '')
+              : ''
+          )}`,
+          `Medicamentos: ${f(
+            registroInicialDetalle?.medicamentos,
+            Array.isArray(registroInicialDetalle?.medic_adminis_antes)
+              ? (registroInicialDetalle!.medic_adminis_antes as string[]).join(', ')
+              : ''
+          )}`,
         ].join('\n');
       case 'diagnostico': {
         const bloque = construirBloquePorEvolucion(
@@ -367,7 +426,7 @@ export default function HistoriasClinicasPage() {
         );
         return bloque || h.planTerapeutico || 'Sin tratamiento clínico registrado.';
       }
-      case 'evolucion': {
+      case 'observacion': {
         const bloque = construirBloquePorEvolucion(evoluciones, (ev) => ev.observaciones || '');
         return bloque || h.evolucion || 'Sin observaciones en seguimiento clínico.';
       }
@@ -391,10 +450,10 @@ export default function HistoriasClinicasPage() {
           </p>
         </div>
         <Link
-          href="/dashboard/historias-clinicas/nueva"
-          className="px-5 py-2.5 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors shadow-sm shrink-0"
+          href="/dashboard/pacientes?nuevo=1"
+          className="px-5 py-2.5 bg-white border border-green-600 text-green-700 rounded-xl text-sm font-medium hover:bg-green-50 transition-colors shadow-sm shrink-0"
         >
-          + Nueva Historia
+          + Nuevo paciente
         </Link>
       </div>
 
@@ -433,6 +492,24 @@ export default function HistoriasClinicasPage() {
         ))}
       </div>
 
+      {(cargandoHistorias || errorSync) && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2 ${
+            errorSync ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-gray-200 bg-gray-50 text-gray-600'
+          }`}
+        >
+          <span>{cargandoHistorias ? 'Cargando pacientes registrados…' : errorSync}</span>
+          <button
+            type="button"
+            onClick={() => void refrescar()}
+            disabled={cargandoHistorias}
+            className="text-xs font-semibold text-green-700 hover:underline disabled:opacity-50"
+          >
+            Actualizar listado
+          </button>
+        </div>
+      )}
+
       {/* Filters */}
       <div className="flex items-center gap-2 flex-wrap">
         {['Todas', 'Activa', 'En revisión', 'Cerrada'].map((e) => (
@@ -467,6 +544,17 @@ export default function HistoriasClinicasPage() {
                 </tr>
               </thead>
               <tbody>
+                {historiasFiltradas.length === 0 && !cargandoHistorias && (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-gray-400 text-sm">
+                      No hay historias en el listado. Registra un paciente en{' '}
+                      <Link href="/dashboard/pacientes?nuevo=1" className="text-green-700 font-medium hover:underline">
+                        Pacientes → Agregar nuevo paciente
+                      </Link>{' '}
+                      y luego continúa con el seguimiento clínico.
+                    </td>
+                  </tr>
+                )}
                 {historiasFiltradas.map((h) => (
                   <tr
                     key={h.id}
@@ -585,14 +673,14 @@ export default function HistoriasClinicasPage() {
                 <div>
                   <h4 className="text-sm font-semibold text-gray-800">Descargar historia clínica</h4>
                   <p className="text-xs text-gray-500 mt-0.5">
-                    PDF completo con admisión, triaje y evoluciones, o solo la evolución seleccionada.
+                    PDF completo con admisión, consulta y seguimientos, o solo la observación seleccionada.
                   </p>
                 </div>
 
                 {evoluciones.length > 0 && (
                   <div className="flex flex-col gap-1.5">
                     <label htmlFor="hc-evolucion-pdf" className="text-xs font-semibold text-gray-600">
-                      Evolución para PDF individual
+                      Observación para PDF individual
                     </label>
                     <select
                       id="hc-evolucion-pdf"
@@ -637,10 +725,10 @@ export default function HistoriasClinicasPage() {
                     }
                     className="w-full px-4 py-2.5 border-2 border-green-600 bg-white text-green-700 rounded-xl text-sm font-medium hover:bg-green-50 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {generandoPdf === 'individual' ? 'Generando...' : 'Descargar PDF de esta evolución'}
+                    {generandoPdf === 'individual' ? 'Generando...' : 'Descargar PDF de esta observación'}
                   </button>
                 </div>
-
+                
                 {pdfStatus && (
                   <div
                     className={`rounded-lg px-3 py-2 text-xs ${

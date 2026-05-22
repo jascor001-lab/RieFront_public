@@ -17,6 +17,18 @@ const config: Config = {
           "0%": { opacity: "0", transform: "translateY(10px) scale(0.985)" },
           "100%": { opacity: "1", transform: "translateY(0) scale(1)" },
         },
+        "tab-slide-forward": {
+          "0%": { opacity: "0", transform: "translateX(20px) scale(0.99)" },
+          "100%": { opacity: "1", transform: "translateX(0) scale(1)" },
+        },
+        "tab-slide-back": {
+          "0%": { opacity: "0", transform: "translateX(-20px) scale(0.99)" },
+          "100%": { opacity: "1", transform: "translateX(0) scale(1)" },
+        },
+        "tab-crossfade": {
+          "0%": { opacity: "0", transform: "translateY(8px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
         "soft-float": {
           "0%, 100%": { transform: "translate3d(0, 0, 0)" },
           "50%": { transform: "translate3d(0, -10px, 0)" },
@@ -49,7 +61,10 @@ const config: Config = {
         },
       },
       animation: {
-        "tab-in": "tab-in 320ms ease-out both",
+        "tab-in": "tab-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both",
+        "tab-slide-forward": "tab-slide-forward 480ms cubic-bezier(0.22, 1, 0.36, 1) both",
+        "tab-slide-back": "tab-slide-back 480ms cubic-bezier(0.22, 1, 0.36, 1) both",
+        "tab-crossfade": "tab-crossfade 420ms cubic-bezier(0.22, 1, 0.36, 1) both",
         "soft-float": "soft-float 5s ease-in-out infinite",
         "page-enter": "page-enter 480ms cubic-bezier(0.22, 1, 0.36, 1) both",
         "nav-pop": "nav-pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both",

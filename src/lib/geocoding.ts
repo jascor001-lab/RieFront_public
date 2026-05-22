@@ -67,3 +67,8 @@ export async function geocodificarInverso(lat: number, lng: number): Promise<str
 
 /** Centro por defecto: Lima, Perú */
 export const CENTRO_MAPA_LIMA: [number, number] = [-12.0464, -77.0428];
+
+export function parseCoord(value: string | undefined, fallback: number): number {
+  const n = Number.parseFloat(String(value ?? '').replace(',', '.'));
+  return Number.isFinite(n) ? n : fallback;
+}

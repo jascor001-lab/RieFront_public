@@ -6,9 +6,9 @@ import {
   buscarDirecciones,
   geocodificarInverso,
   CENTRO_MAPA_LIMA,
+  parseCoord,
   type LugarGeocodificado,
 } from '@/lib/geocoding';
-import { parseCoord } from './AddressMapInner';
 import 'leaflet/dist/leaflet.css';
 
 const AddressMapInner = dynamic(() => import('./AddressMapInner'), {

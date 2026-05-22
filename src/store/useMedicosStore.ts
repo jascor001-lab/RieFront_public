@@ -11,6 +11,10 @@ export type Medico = {
   dni: string;
   cmp: string;
   especialidad: string;
+  /** UUID o id del catálogo `/especialidad` (primera o legacy). */
+  especialidadId?: string;
+  /** Todas las especialidades asignadas en Nest. */
+  especialidadesIds?: string[];
   telefono: string;
   email: string;
   estado: MedicoEstado;

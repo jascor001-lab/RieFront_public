@@ -7,7 +7,7 @@ export const ClinicalTabs = () => {
     'Evaluación',
     'Diagnóstico',
     'Plan',
-    'Evolución',
+    'Observación',
   ];
 
   return (

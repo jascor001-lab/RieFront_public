@@ -1,7 +1,6 @@
 // app/(dashboard)/layout.tsx
 
 import { Sidebar, TopBar, PageTransition } from '@/components';
-import { BackendSync } from '@/components/dashboard/BackendSync';
 
 export default function DashboardLayout({
   children,
@@ -10,8 +9,6 @@ export default function DashboardLayout({
 }) {
   return (
     <div className="dashboard-ui flex h-screen bg-[#F3F7F4] font-sans text-[16px] sm:text-[17px] leading-relaxed antialiased">
-      <BackendSync />
-
       {/* SIDEBAR */}
       <Sidebar />
 

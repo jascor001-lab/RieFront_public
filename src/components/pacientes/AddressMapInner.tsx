@@ -3,8 +3,6 @@
 import { useEffect, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
-import { CENTRO_MAPA_LIMA } from '@/lib/geocoding';
-
 const defaultIcon = L.icon({
   iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
   iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
@@ -66,10 +64,3 @@ export default function AddressMapInner({ lat, lng, zoom, onMapClick, disabled }
     </MapContainer>
   );
 }
-
-export function parseCoord(value: string | undefined, fallback: number): number {
-  const n = Number.parseFloat(String(value ?? '').replace(',', '.'));
-  return Number.isFinite(n) ? n : fallback;
-}
-
-export { CENTRO_MAPA_LIMA };

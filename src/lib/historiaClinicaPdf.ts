@@ -191,22 +191,12 @@ export function generarPdfHistoriaClinica(opciones: GenerarPdfOpciones): jsPDF {
   // Si por datos antiguos el texto trae varias versiones acumuladas con
   // separador "\n\n---\n", `escribirLineasClaveValor` se queda solo con la
   // última y elimina líneas duplicadas para evitar repetir información.
-  y = writeSectionTitle(doc, 'Seguimiento - Triaje', y);
+  y = writeSectionTitle(doc, 'Seguimiento clínico - Consulta', y);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(FONT_SIZE_BODY);
   y = writeKeyValue(doc, 'Estado de la HC', historia.estado, y);
   y = escribirLineasClaveValor(doc, historia.motivo ?? '', y);
   y = escribirLineasClaveValor(doc, historia.antecedentes ?? '', y);
-
-  // Sección Datos Clínicos: solo los 4 campos que se escriben en el formulario
-  // del médico inicial (Diagnóstico, Médico, Fecha 1ra consulta, Resumen).
-  y = writeSectionTitle(doc, 'Datos Clínicos (médico inicial)', y);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(FONT_SIZE_BODY);
-  y = writeKeyValue(doc, 'Diagnóstico primario', historia.diagnostico, y);
-  y = writeKeyValue(doc, 'Médico de la atención', historia.terapeuta, y);
-  y = writeKeyValue(doc, 'Fecha de primera consulta', historia.fechaPrimeraConsulta ?? '', y);
-  y = writeKeyValue(doc, 'Resumen clínico', historia.resumenClinico ?? '', y);
 
   // Sección Evoluciones / Seguimientos
   y = writeSectionTitle(doc, 'Seguimiento Clínico (Evoluciones)', y);

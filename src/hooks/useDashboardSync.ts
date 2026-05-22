@@ -2,9 +2,8 @@
 
 import { useEffect } from 'react';
 import {
-  buildHistoriasDesdeAdmision,
   buildSeguimientosDesdeEvolucion,
-  enriquecerHistoriasConEvolucion,
+  cargarHistoriasDesdeBackend,
   parseCitasApi,
   parseMedicosApi,
 } from '@/lib/backendSync';
@@ -12,7 +11,8 @@ import { useCitasStore } from '@/store/useCitasStore';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useMedicosStore } from '@/store/useMedicosStore';
 
-export function BackendSync() {
+/** Carga datos del backend solo en el tablero principal (evita 4 peticiones en cada pantalla). */
+export function useDashboardSync() {
   const setCitas = useCitasStore((s) => s.setCitas);
   const setHistorias = useHistoriasStore((s) => s.setHistorias);
   const setSeguimientos = useHistoriasStore((s) => s.setSeguimientos);
@@ -23,50 +23,43 @@ export function BackendSync() {
 
     const run = async () => {
       try {
-        const admRes = await fetch('/api/admision', { method: 'GET', cache: 'no-store' });
-        if (admRes.ok) {
-          const admBody = await admRes.json().catch(() => []);
-          const historiasActuales = useHistoriasStore.getState().historias;
-          const historiasFromBackend = buildHistoriasDesdeAdmision(admBody, historiasActuales);
-          if (!cancelled) {
-            setHistorias(historiasFromBackend);
-          }
-
+        if (!cancelled) {
+          const historiasMerged = await cargarHistoriasDesdeBackend(
+            useHistoriasStore.getState().historias
+          );
+          setHistorias(historiasMerged);
           try {
             const evoRes = await fetch('/api/evolucion-clinica', { method: 'GET', cache: 'no-store' });
-            if (evoRes.ok) {
+            if (evoRes.ok && !cancelled) {
               const evoBody = await evoRes.json().catch(() => []);
-              const historiasEnriquecidas = enriquecerHistoriasConEvolucion(historiasFromBackend, evoBody);
-              const seguimientos = buildSeguimientosDesdeEvolucion(evoBody, historiasEnriquecidas);
-              if (!cancelled) setHistorias(historiasEnriquecidas);
-              if (!cancelled) setSeguimientos(seguimientos);
+              setSeguimientos(buildSeguimientosDesdeEvolucion(evoBody, historiasMerged));
             }
           } catch {
-            // Sincronización de evoluciones opcional
+            /* seguimientos opcionales */
           }
         }
       } catch {
-        // Si admision falla, conservamos store local
+        /* historias no disponibles */
       }
 
       try {
         const citasRes = await fetch('/api/cita', { method: 'GET', cache: 'no-store' });
-        if (citasRes.ok) {
+        if (citasRes.ok && !cancelled) {
           const citasBody = await citasRes.json().catch(() => []);
-          if (!cancelled) setCitas(parseCitasApi(citasBody));
+          setCitas(parseCitasApi(citasBody));
         }
       } catch {
-        // Si cita falla, conservamos store local
+        /* citas no disponibles */
       }
 
       try {
         const medRes = await fetch('/api/medico', { method: 'GET', cache: 'no-store' });
-        if (medRes.ok) {
+        if (medRes.ok && !cancelled) {
           const medBody = await medRes.json().catch(() => []);
-          if (!cancelled) setMedicos(parseMedicosApi(medBody, []));
+          setMedicos(parseMedicosApi(medBody, useMedicosStore.getState().medicos));
         }
       } catch {
-        // Si médicos falla, conservamos store local
+        /* médicos no disponibles */
       }
     };
 
@@ -75,6 +68,4 @@ export function BackendSync() {
       cancelled = true;
     };
   }, [setCitas, setHistorias, setSeguimientos, setMedicos]);
-
-  return null;
 }

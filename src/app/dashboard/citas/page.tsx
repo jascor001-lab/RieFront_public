@@ -2,14 +2,45 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import {
   fechaHoyPeruStr,
   parseFechaDDMMYYYY,
   type Cita,
 } from '@/data/citasMock';
+import {
+  aplicarTipoDocumentoDesdeMapa,
+  consultarPacientePorDocumento,
+  etiquetaTipoDocumento,
+  extraerIdPacienteDeRespuesta,
+  fetchMapaTipoDocumentoPorNumero,
+  pacienteRegistradoEnBackend,
+  parseTiposDocumentoApi,
+  type TipoDocumentoItem,
+} from '@/lib/tipoDocumento';
+import {
+  buildCitaNestPatchCancelar,
+  buildCitaNestPostPayload,
+  validarCitaInput,
+} from '@/lib/citaBd';
+import { EspecialidadCombobox } from '@/components/ui/EspecialidadCombobox';
+import { PacienteCombobox } from '@/components/ui/PacienteCombobox';
+import { useEspecialidadesCatalogo } from '@/hooks/useEspecialidadesCatalogo';
+import { usePacientesRegistrados } from '@/hooks/usePacientesRegistrados';
+import { medicoAtiendeEspecialidad } from '@/lib/especialidadApi';
+import { prioridadDesdeBackend } from '@/lib/citaPrioridad';
+import {
+  compararPrioridadCita,
+  ETIQUETA_PRIORIDAD,
+  ESTILO_PRIORIDAD,
+  PRIORIDADES_CITA,
+  type CitaPrioridad,
+} from '@/lib/citaPrioridad';
+import { parseCitasApi, parseMedicosApi } from '@/lib/backendSync';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useCitasStore } from '@/store/useCitasStore';
+import { useMedicosStore, type Medico } from '@/store/useMedicosStore';
 
 const estadoStyles: Record<string, string> = {
   Confirmada: 'bg-green-100 text-green-700',
@@ -47,59 +78,27 @@ function ordenarPorProximidad(citas: Cita[]): Cita[] {
   });
 }
 
-type CitaApi = Record<string, unknown>;
+/** Cola: emergencia → urgencia → normal, luego fecha y hora. */
+function ordenarColaPendientes(citas: Cita[]): Cita[] {
+  return [...citas].sort((a, b) => {
+    const p = compararPrioridadCita(a.prioridad ?? 'normal', b.prioridad ?? 'normal');
+    if (p !== 0) return p;
+    const da = parseFechaDDMMYYYY(a.fecha)?.getTime() ?? 0;
+    const db = parseFechaDDMMYYYY(b.fecha)?.getTime() ?? 0;
+    if (da !== db) return da - db;
+    return a.hora.localeCompare(b.hora);
+  });
+}
 
-const estadoToUi = (raw: string): Cita['estado'] => {
-  const s = (raw || '').trim().toLowerCase();
-  if (s === 'confirmada' || s === 'confirmado') return 'Confirmada';
-  if (s === 'completada' || s === 'completado') return 'Completada';
-  if (s === 'cancelada' || s === 'cancelado') return 'Cancelada';
-  return 'Pendiente';
-};
-
-const toNumericId = (raw: unknown, fallback: number): number => {
-  const n = Number(raw);
-  if (Number.isFinite(n) && n > 0) return n;
-  const s = String(raw ?? '').trim();
-  if (!s) return fallback;
-  let hash = 0;
-  for (let i = 0; i < s.length; i += 1) hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
-  return hash || fallback;
-};
-
-const isoToDdMmYyyy = (isoRaw: string): string => {
-  const s = String(isoRaw || '').trim();
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return s;
-  return `${m[3]}/${m[2]}/${m[1]}`;
-};
-
-const hhmmFromBackend = (raw: string): string => {
-  const s = String(raw || '').trim();
-  const m = s.match(/^(\d{2}:\d{2})/);
-  return m ? m[1] : s.slice(0, 5);
-};
-
-const parseCitasApi = (raw: unknown): Cita[] => {
-  const payloadArray =
-    Array.isArray(raw)
-      ? raw
-      : (raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).data))
-        ? (raw as Record<string, unknown>).data as unknown[]
-        : [];
-  const arr: CitaApi[] = payloadArray.filter((x): x is CitaApi => !!x && typeof x === 'object' && !Array.isArray(x));
-  return arr.map((item, idx) => ({
-    id: toNumericId(item.id, idx + 1),
-    paciente: String(item.paciente ?? item.nombre_paciente ?? '').trim(),
-    dni: String(item.dni_paciente ?? item.dni ?? item.numero_documento ?? '').trim(),
-    areaClinica: String(item.area_clinica ?? item.areaClinica ?? '').trim(),
-    fecha: isoToDdMmYyyy(String(item.fecha_cita ?? item.fecha ?? '')),
-    hora: hhmmFromBackend(String(item.hora_cita ?? item.hora ?? '')),
-    estado: estadoToUi(String(item.estado ?? 'pendiente')),
-    terapeuta: String(item.doctor_especialista ?? item.terapeuta ?? '').trim(),
-    notas: String(item.notas ?? '').trim(),
-  }));
-};
+function PrioridadBadge({ prioridad }: { prioridad: CitaPrioridad }) {
+  return (
+    <span
+      className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${ESTILO_PRIORIDAD[prioridad]}`}
+    >
+      {ETIQUETA_PRIORIDAD[prioridad]}
+    </span>
+  );
+}
 
 function parseFechaHoraCita(cita: Cita): Date | null {
   const fecha = parseFechaDDMMYYYY(cita.fecha);
@@ -125,14 +124,48 @@ function tiempoEsperaCola(cita: Cita): string {
 }
 
 type NuevaCitaForm = {
+  /** DNI normalizado (clave del combobox). */
+  pacienteKey: string;
+  pacienteBackendId: string;
   paciente: string;
+  tipoDocumento: string;
+  tipoDocumentoId: number;
   dni: string;
-  areaClinica: string;
+  especialidadId: string;
+  medicoBackendId: string;
   fechaIso: string;
   hora: string;
   terapeuta: string;
+  prioridad: CitaPrioridad;
   notas: string;
 };
+
+const NUEVA_CITA_INICIAL: NuevaCitaForm = {
+  pacienteKey: '',
+  pacienteBackendId: '',
+  paciente: '',
+  tipoDocumento: 'DNI',
+  tipoDocumentoId: 1,
+  dni: '',
+  especialidadId: '',
+  medicoBackendId: '',
+  fechaIso: '',
+  hora: '',
+  terapeuta: '',
+  prioridad: 'normal',
+  notas: '',
+};
+
+function etiquetaAreaEspecialidad(cita: { areaClinica: string; especialidad?: string }): string {
+  const area = cita.areaClinica.trim();
+  const esp = (cita.especialidad ?? '').trim();
+  if (area && esp && area !== esp) return `${area} · ${esp}`;
+  return esp || area || '—';
+}
+
+function nombreMedico(m: Medico): string {
+  return `${m.nombres} ${m.apellidos}`.trim();
+}
 
 function StatIcon({ tipo }: { tipo: 'hoy' | 'confirmadas' | 'pendientes' | 'canceladas' | 'completadas' }) {
   if (tipo === 'hoy') {
@@ -171,45 +204,130 @@ function StatIcon({ tipo }: { tipo: 'hoy' | 'confirmadas' | 'pendientes' | 'canc
 }
 
 export default function CitasPage() {
+  const router = useRouter();
   const citas = useCitasStore((s) => s.citas);
   const setCitas = useCitasStore((s) => s.setCitas);
   const addCita = useCitasStore((s) => s.addCita);
   const updateCita = useCitasStore((s) => s.updateCita);
   const historias = useHistoriasStore((s) => s.historias);
-  const [ordenIngresoById, setOrdenIngresoById] = useState<Record<number, number>>({});
-
+  const addHistoria = useHistoriasStore((s) => s.addHistoria);
   const [filtroEstado, setFiltroEstado] = useState<string>('Todos');
+  const [filtroPrioridad, setFiltroPrioridad] = useState<'Todas' | CitaPrioridad>('Todas');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [editando, setEditando] = useState<{ fechaIso: string; hora: string } | null>(null);
 
   const [mostrarNuevaCita, setMostrarNuevaCita] = useState(false);
   const [errorNuevaCita, setErrorNuevaCita] = useState('');
   const [dniPendienteHistoria, setDniPendienteHistoria] = useState('');
-  const [nuevaCita, setNuevaCita] = useState<NuevaCitaForm>({
-    paciente: '',
-    dni: '',
-    areaClinica: '',
-    fechaIso: '',
-    hora: '',
-    terapeuta: '',
-    notas: '',
-  });
+  const [mostrarConfirmacion, setMostrarConfirmacion] = useState(false);
+  const [guardandoCita, setGuardandoCita] = useState(false);
+  const [confirmandoCitaId, setConfirmandoCitaId] = useState<number | null>(null);
+  const [errorConfirmacionCita, setErrorConfirmacionCita] = useState('');
+  const [mostrarCancelarCita, setMostrarCancelarCita] = useState(false);
+  const [motivoCancelacion, setMotivoCancelacion] = useState('');
+  const [errorCancelacion, setErrorCancelacion] = useState('');
+  const [cancelandoCita, setCancelandoCita] = useState(false);
+  const [tiposDocumento, setTiposDocumento] = useState<TipoDocumentoItem[]>([]);
+  const [cargandoTipos, setCargandoTipos] = useState(false);
+  const [nuevaCita, setNuevaCita] = useState<NuevaCitaForm>(NUEVA_CITA_INICIAL);
+  const { items: especialidades, cargando: cargandoEspecialidades } = useEspecialidadesCatalogo();
+  const {
+    items: pacientesRegistrados,
+    cargando: cargandoPacientes,
+    error: errorPacientes,
+    refrescar: refrescarPacientes,
+  } = usePacientesRegistrados(tiposDocumento);
+  const medicos = useMedicosStore((s) => s.medicos);
+  const setMedicos = useMedicosStore((s) => s.setMedicos);
+  const medicosActivos = useMemo(
+    () => medicos.filter((m) => m.estado === 'Activo'),
+    [medicos]
+  );
+
+  const especialidadSeleccionada = useMemo(
+    () => especialidades.find((e) => e.id === nuevaCita.especialidadId) ?? null,
+    [especialidades, nuevaCita.especialidadId]
+  );
+
+  const medicosDisponibles = useMemo(() => {
+    if (!especialidadSeleccionada) return [];
+    return medicosActivos.filter((m) => medicoAtiendeEspecialidad(m.especialidad, especialidadSeleccionada));
+  }, [medicosActivos, especialidadSeleccionada]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/medico', { method: 'GET', cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const body = await res.json().catch(() => []);
+        if (!cancelled) {
+          const actuales = useMedicosStore.getState().medicos;
+          setMedicos(parseMedicosApi(body, actuales));
+        }
+      } catch {
+        /* lista manual si el backend no responde */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [setMedicos]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setCargandoTipos(true);
+    (async () => {
+      try {
+        const urls = [
+          '/api/tablas-maestras/tipo-documento/activos',
+          '/api/tablas-maestras/tipo-documento',
+        ];
+        let lista: TipoDocumentoItem[] = [];
+        for (const url of urls) {
+          const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+          if (!res.ok) continue;
+          const body = await res.json().catch(() => []);
+          lista = parseTiposDocumentoApi(body);
+          if (lista.length > 0) break;
+        }
+        if (cancelled || lista.length === 0) return;
+        setTiposDocumento(lista);
+        const dniTipo = lista.find((t) => t.codigo === 'DNI') ?? lista[0];
+        setNuevaCita((prev) => ({
+          ...prev,
+          tipoDocumento: dniTipo.codigo,
+          tipoDocumentoId: dniTipo.id,
+        }));
+      } catch {
+        /* mantener DNI por defecto */
+      } finally {
+        if (!cancelled) setCargandoTipos(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const [pacientesPorDoc, setPacientesPorDoc] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let cancelled = false;
     const cargar = async () => {
       try {
-        const res = await fetch('/api/cita', { method: 'GET', cache: 'no-store' });
-        if (!res.ok) return;
-        const body = await res.json().catch(() => []);
-        const parsed = parseCitasApi(body);
+        const [citaRes, mapaDoc] = await Promise.all([
+          fetch('/api/cita', { method: 'GET', cache: 'no-store' }),
+          fetchMapaTipoDocumentoPorNumero(),
+        ]);
+
+        if (!cancelled) setPacientesPorDoc(mapaDoc);
+
+        if (!citaRes.ok) return;
+        const body = await citaRes.json().catch(() => []);
+        const parsed = aplicarTipoDocumentoDesdeMapa(parseCitasApi(body), mapaDoc);
         if (cancelled) return;
         setCitas(parsed);
-        const orden: Record<number, number> = {};
-        parsed.forEach((c, idx) => {
-          orden[c.id] = idx + 1;
-        });
-        setOrdenIngresoById(orden);
       } catch {
         // fallback: mantener store local
       }
@@ -238,15 +356,11 @@ export default function CitasPage() {
     };
   }, [citas]);
 
+  /** Cola de atención: todas las citas pendientes, sin depender de los filtros de la tabla. */
   const colaPendientes = useMemo(() => {
     const pendientes = citas.filter((c) => c.estado === 'Pendiente');
-    return [...pendientes].sort((a, b) => {
-      const oa = ordenIngresoById[a.id] ?? Number.MAX_SAFE_INTEGER;
-      const ob = ordenIngresoById[b.id] ?? Number.MAX_SAFE_INTEGER;
-      if (oa !== ob) return oa - ob;
-      return a.id - b.id;
-    });
-  }, [citas, ordenIngresoById]);
+    return ordenarColaPendientes(pendientes);
+  }, [citas]);
 
   const numeroColaById = useMemo(() => {
     const map = new Map<number, number>();
@@ -256,16 +370,24 @@ export default function CitasPage() {
 
   const top5Proximas = useMemo(() => {
     const hoy = parseFechaDDMMYYYY(fechaHoyPeruStr());
-    if (!hoy) return [];
+    const idsEnCola = new Set(colaPendientes.map((c) => c.id));
+    const mostrarColaEnTabla = filtroEstado === 'Todos' || filtroEstado === 'Pendiente';
+
     const futurasOhoy = citas.filter((c) => {
+      if (idsEnCola.has(c.id)) return false;
       const f = parseFechaDDMMYYYY(c.fecha);
-      if (!f) return false;
+      if (!f) return true;
+      if (!hoy) return true;
       return f.getTime() >= hoy.getTime();
     });
-    const base =
+    let base =
       filtroEstado === 'Todos' ? futurasOhoy : futurasOhoy.filter((c) => c.estado === filtroEstado);
-    return ordenarPorProximidad(base).slice(0, 5);
-  }, [citas, filtroEstado]);
+    if (filtroPrioridad !== 'Todas') {
+      base = base.filter((c) => c.prioridad === filtroPrioridad);
+    }
+    const prefijo = mostrarColaEnTabla ? colaPendientes : [];
+    return [...prefijo, ...ordenarColaPendientes(base)].slice(0, 25);
+  }, [citas, colaPendientes, filtroEstado, filtroPrioridad]);
 
   const proximasDelPaciente = useMemo(() => {
     if (!selectedCita) return [];
@@ -300,109 +422,318 @@ export default function CitasPage() {
       .sort((a, b) => a.hora.localeCompare(b.hora));
   }, [citas, editando, selectedCita]);
 
-  const crearNuevaCita = () => {
-    if (
-      !nuevaCita.paciente.trim() ||
-      !nuevaCita.dni.trim() ||
-      !nuevaCita.areaClinica.trim() ||
-      !nuevaCita.fechaIso ||
-      !nuevaCita.hora ||
-      !nuevaCita.terapeuta.trim()
-    ) {
-      setErrorNuevaCita('Completa todos los campos obligatorios de la cita.');
+  const aplicarPacienteSeleccionado = (p: {
+    key: string;
+    backendId: string | null;
+    nombreCompleto: string;
+    dni: string;
+    tipoDocumento: string;
+    tipoDocumentoId: number | null;
+  }) => {
+    const tipoId =
+      p.tipoDocumentoId ??
+      tiposDocumento.find((t) => t.codigo === p.tipoDocumento)?.id ??
+      nuevaCita.tipoDocumentoId;
+    setNuevaCita((prev) => ({
+      ...prev,
+      pacienteKey: p.key,
+      pacienteBackendId: p.backendId ?? '',
+      paciente: p.nombreCompleto,
+      dni: p.dni,
+      tipoDocumento: p.tipoDocumento,
+      tipoDocumentoId: tipoId,
+    }));
+    setErrorNuevaCita('');
+    setDniPendienteHistoria('');
+  };
+
+  /** Paso 1: validar campos y abrir el modal de confirmación. */
+  const solicitarConfirmacionCita = () => {
+    if (!nuevaCita.pacienteKey.trim() || !nuevaCita.paciente.trim()) {
+      setErrorNuevaCita('Seleccione un paciente registrado en la pestaña Pacientes.');
+      return;
+    }
+    const errorValidacion = validarCitaInput({
+      dniPaciente: nuevaCita.dni,
+      especialidadId: nuevaCita.especialidadId.trim() || null,
+      doctorEspecialista: nuevaCita.terapeuta,
+      fechaCita: nuevaCita.fechaIso,
+      horaCita: nuevaCita.hora,
+      notas: nuevaCita.notas,
+    });
+    if (errorValidacion) {
+      setErrorNuevaCita(errorValidacion);
       setDniPendienteHistoria('');
       return;
     }
     setErrorNuevaCita('');
     setDniPendienteHistoria('');
-    const crear = async () => {
-      const dni = nuevaCita.dni.trim();
-      const existePacienteEnBackend = async (): Promise<boolean> => {
-        try {
-          const res = await fetch(`/api/admision/dni/${encodeURIComponent(dni)}`, { method: 'GET', cache: 'no-store' });
-          if (!res.ok) return false;
-          const body = await res.json().catch(() => ({}));
-          const o = body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
-          const hasData = Boolean(
-            o.data &&
-              typeof o.data === 'object' &&
-              !Array.isArray(o.data) &&
-              Object.keys(o.data as Record<string, unknown>).length > 0
-          );
-          return (
-            o.exists === true ||
-            o.exists === 'true' ||
-            o.exists === 1 ||
-            hasData ||
-            !!String(o.dni ?? o.numero_documento ?? '').trim()
-          );
-        } catch {
-          return false;
-        }
-      };
+    setMostrarConfirmacion(true);
+  };
 
-      if (!(await existePacienteEnBackend())) {
-        setErrorNuevaCita(
-          'El paciente no existe en backend. Primero regístralo en Historias Clínicas y luego agenda la cita.'
+  /** Paso 2: confirmar en el modal y persistir la cita en backend + store. */
+  const confirmarYGuardarCita = async () => {
+    if (guardandoCita) return;
+    setGuardandoCita(true);
+    const dni = nuevaCita.dni.trim();
+    let tipoDocumentoFinal = nuevaCita.tipoDocumento;
+    let tipoDocumentoIdFinal = nuevaCita.tipoDocumentoId;
+    let mapaActualizado = pacientesPorDoc;
+
+    try {
+      let pacienteId = nuevaCita.pacienteBackendId.trim() || null;
+
+      if (!pacienteId) {
+        const registrado = await pacienteRegistradoEnBackend(dni, {
+          codigoDoc: nuevaCita.tipoDocumento,
+          tipoDocumentoId: nuevaCita.tipoDocumentoId,
+        });
+        if (!registrado) {
+          setErrorNuevaCita(
+            'No encontramos este documento en el sistema. Regístrelo en Pacientes o Historias Clínicas antes de agendar.'
+          );
+          setDniPendienteHistoria(dni);
+          setMostrarConfirmacion(false);
+          return;
+        }
+
+        mapaActualizado = await fetchMapaTipoDocumentoPorNumero();
+        setPacientesPorDoc(mapaActualizado);
+        const codigoReal = mapaActualizado[dni] || pacientesPorDoc[dni] || '';
+
+        tipoDocumentoFinal = nuevaCita.tipoDocumento;
+        tipoDocumentoIdFinal = nuevaCita.tipoDocumentoId;
+        if (codigoReal && codigoReal !== nuevaCita.tipoDocumento.toUpperCase()) {
+          const tipo = tiposDocumento.find((t) => t.codigo === codigoReal);
+          if (tipo) {
+            tipoDocumentoFinal = tipo.codigo;
+            tipoDocumentoIdFinal = tipo.id;
+          }
+        }
+
+        const consultaPac = await consultarPacientePorDocumento(
+          tipoDocumentoFinal,
+          dni,
+          tipoDocumentoIdFinal
         );
-        setDniPendienteHistoria(dni);
+        pacienteId = consultaPac.existe ? extraerIdPacienteDeRespuesta(consultaPac.data) : null;
+      }
+
+      if (!pacienteId) {
+        setErrorNuevaCita(
+          'No se obtuvo el ID del paciente en el servidor. Vuelva a seleccionarlo en el listado o regístrelo en Pacientes.'
+        );
+        setMostrarConfirmacion(false);
         return;
       }
 
-      const payload = {
-        paciente: nuevaCita.paciente.trim(),
-        dni_paciente: dni,
-        area_clinica: nuevaCita.areaClinica.trim(),
-        doctor_especialista: nuevaCita.terapeuta.trim(),
-        fecha_cita: nuevaCita.fechaIso,
-        hora_cita: `${nuevaCita.hora}:00`,
-        estado: 'pendiente',
-        notas: nuevaCita.notas.trim() || 'Cita creada manualmente',
-      };
-      try {
-        const res = await fetch('/api/cita', {
-          method: 'POST',
+      const payload = buildCitaNestPostPayload({
+        pacienteId,
+        especialidadId: nuevaCita.especialidadId.trim() || null,
+        doctorEspecialista: nuevaCita.terapeuta,
+        medicoBackendId: nuevaCita.medicoBackendId,
+        fechaCita: nuevaCita.fechaIso,
+        horaCita: nuevaCita.hora,
+        estado: 'PROGRAMADA',
+        prioridad: nuevaCita.prioridad,
+        notas: nuevaCita.notas,
+      });
+      if (!payload) {
+        setErrorNuevaCita('Datos incompletos para crear la cita.');
+        setMostrarConfirmacion(false);
+        return;
+      }
+      const res = await fetch('/api/cita', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        const msg =
+          typeof (errJson as { message?: unknown })?.message === 'string'
+            ? (errJson as { message: string }).message
+            : `No se pudo registrar la cita en el servidor (código ${res.status}).`;
+        setErrorNuevaCita(msg);
+        setMostrarConfirmacion(false);
+        return;
+      }
+      const createdBody = await res.json().catch(() => null);
+      const creadaDesdePost = aplicarTipoDocumentoDesdeMapa(
+        parseCitasApi(createdBody),
+        mapaActualizado
+      )[0];
+      const listRes = await fetch('/api/cita', { method: 'GET', cache: 'no-store' });
+      if (listRes.ok) {
+        const listBody = await listRes.json().catch(() => []);
+        let parsed = aplicarTipoDocumentoDesdeMapa(parseCitasApi(listBody), mapaActualizado);
+        if (creadaDesdePost) {
+          const yaEsta = parsed.some(
+            (c) =>
+              (c.backendId && c.backendId === creadaDesdePost.backendId) ||
+              (c.dni === creadaDesdePost.dni &&
+                c.fecha === creadaDesdePost.fecha &&
+                c.hora === creadaDesdePost.hora &&
+                c.estado === 'Pendiente')
+          );
+          if (!yaEsta) parsed = [...parsed, creadaDesdePost];
+        }
+        setCitas(parsed);
+        const enCola = parsed.filter((c) => c.estado === 'Pendiente');
+        const seleccion =
+          creadaDesdePost ??
+          enCola.find(
+            (c) =>
+              c.dni === dni &&
+              c.fecha === deIsoDate(nuevaCita.fechaIso) &&
+              c.hora === nuevaCita.hora
+          ) ??
+          enCola[enCola.length - 1] ??
+          parsed[parsed.length - 1];
+        if (seleccion) setSelectedId(seleccion.id);
+      } else if (creadaDesdePost) {
+        addCita(creadaDesdePost);
+        setSelectedId(creadaDesdePost.id);
+      } else {
+        const nextId = (citas.length ? Math.max(...citas.map((c) => c.id)) : 0) + 1;
+        const espNombre = especialidadSeleccionada?.nombre ?? 'General';
+        addCita({
+          id: nextId,
+          paciente: nuevaCita.paciente,
+          tipoDocumento: tipoDocumentoFinal,
+          dni,
+          areaClinica: espNombre,
+          especialidad: espNombre,
+          especialidadId: payload.especialidad_id,
+          fecha: deIsoDate(nuevaCita.fechaIso),
+          hora: nuevaCita.hora,
+          estado: 'Pendiente',
+          prioridad: prioridadDesdeBackend(payload.prioridad),
+          terapeuta: nuevaCita.terapeuta,
+          notas: nuevaCita.notas,
+        });
+        setSelectedId(nextId);
+      }
+      setMostrarNuevaCita(false);
+      setMostrarConfirmacion(false);
+      setErrorNuevaCita('');
+      setDniPendienteHistoria('');
+      setNuevaCita({
+        ...NUEVA_CITA_INICIAL,
+        tipoDocumento: tipoDocumentoFinal,
+        tipoDocumentoId: tipoDocumentoIdFinal,
+      });
+    } catch {
+      setErrorNuevaCita('No se pudo registrar la cita. Intenta nuevamente.');
+      setMostrarConfirmacion(false);
+    } finally {
+      setGuardandoCita(false);
+    }
+  };
+
+  /** Abre Historias → 1. Consulta con DNI y datos de la cita (paciente ya registrado en Pacientes). */
+  const irASeguimientoClinico = (cita: Cita) => {
+    const dniRaw = cita.dni.trim();
+    const dni = dniRaw.replace(/\D/g, '') || dniRaw;
+    if (!dni) {
+      setErrorConfirmacionCita('La cita no tiene documento del paciente. Edite la cita o regístrelo en Pacientes.');
+      return;
+    }
+
+    const tipoDoc = (cita.tipoDocumento?.trim() || pacientesPorDoc[dni] || 'DNI').toUpperCase();
+    const params = new URLSearchParams();
+    params.set('dni', dni);
+    params.set('tipoDoc', tipoDoc);
+    params.set('fromCita', '1');
+
+    const notas = (cita.notas || '').trim();
+    if (notas && notas !== '-') {
+      params.set('motivoConsulta', notas);
+    }
+    const esp = (cita.areaClinica || cita.especialidad || '').trim();
+    if (esp) params.set('especialidadCita', esp);
+    const medico = (cita.terapeuta || '').trim();
+    if (medico && medico !== 'Sin asignar') params.set('terapeuta', medico);
+    if (cita.backendId) params.set('citaId', cita.backendId);
+
+    const nombrePac =
+      cita.paciente.trim() && !cita.paciente.includes('[object')
+        ? cita.paciente.trim()
+        : '';
+    if (nombrePac) params.set('nombrePaciente', nombrePac);
+
+    router.push(`/dashboard/historias-clinicas/nueva?${params.toString()}`);
+  };
+
+  /**
+   * Inicia seguimiento sin marcar la cita como atendida/completada en BD.
+   * La cita pasa a Completada solo tras guardar la consulta en Historias Clínicas.
+   */
+  const aceptarCitaYAbrirSeguimiento = async (cita: Cita) => {
+    if (confirmandoCitaId === cita.id) return;
+    setErrorConfirmacionCita('');
+    setConfirmandoCitaId(cita.id);
+    try {
+      if (cita.estado === 'Pendiente') {
+        updateCita(cita.id, { estado: 'Confirmada' });
+      }
+      irASeguimientoClinico(cita);
+    } finally {
+      setConfirmandoCitaId(null);
+    }
+  };
+
+  const abrirModalCancelar = () => {
+    setMotivoCancelacion('');
+    setErrorCancelacion('');
+    setMostrarCancelarCita(true);
+  };
+
+  const ejecutarCancelacionCita = async () => {
+    if (!selectedCita || cancelandoCita) return;
+    const motivo = motivoCancelacion.trim();
+    if (motivo.length < 5) {
+      setErrorCancelacion('Indica el motivo de cancelación (mínimo 5 caracteres).');
+      return;
+    }
+    setCancelandoCita(true);
+    setErrorCancelacion('');
+    const payload = buildCitaNestPatchCancelar(motivo, selectedCita.notas);
+    try {
+      if (selectedCita.backendId) {
+        const res = await fetch(`/api/cita/${encodeURIComponent(selectedCita.backendId)}`, {
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        if (!res.ok) return;
-        const listRes = await fetch('/api/cita', { method: 'GET', cache: 'no-store' });
-        if (listRes.ok) {
-          const listBody = await listRes.json().catch(() => []);
-          const parsed = parseCitasApi(listBody);
-          setCitas(parsed);
-          const orden: Record<number, number> = {};
-          parsed.forEach((c, idx) => {
-            orden[c.id] = idx + 1;
-          });
-          setOrdenIngresoById(orden);
-          const ultima = parsed[parsed.length - 1];
-          if (ultima) setSelectedId(ultima.id);
-        } else {
-          const nextId = (citas.length ? Math.max(...citas.map((c) => c.id)) : 0) + 1;
-          addCita({
-            id: nextId,
-            paciente: payload.paciente,
-            dni: payload.dni_paciente,
-            areaClinica: payload.area_clinica,
-            fecha: deIsoDate(payload.fecha_cita),
-            hora: nuevaCita.hora,
-            estado: 'Pendiente',
-            terapeuta: payload.doctor_especialista,
-            notas: payload.notas,
-          });
-          setSelectedId(nextId);
+        if (!res.ok && res.status !== 404 && res.status !== 405) {
+          const err = await res.json().catch(() => ({}));
+          const msg =
+            typeof (err as { message?: unknown })?.message === 'string'
+              ? (err as { message: string }).message
+              : `No se pudo cancelar la cita en el servidor (${res.status}).`;
+          setErrorCancelacion(msg);
+          setCancelandoCita(false);
+          return;
         }
-        setMostrarNuevaCita(false);
-        setErrorNuevaCita('');
-        setDniPendienteHistoria('');
-        setNuevaCita({ paciente: '', dni: '', areaClinica: '', fechaIso: '', hora: '', terapeuta: '', notas: '' });
-      } catch {
-        setErrorNuevaCita('No se pudo registrar la cita. Intenta nuevamente.');
       }
-    };
-    void crear();
+      updateCita(selectedCita.id, {
+        estado: 'Cancelada',
+        motivoCancelacion: motivo,
+        notas: payload.observaciones ?? selectedCita.notas,
+      });
+      setMostrarCancelarCita(false);
+      setMotivoCancelacion('');
+    } catch {
+      setErrorCancelacion('No se pudo cancelar la cita. Intenta nuevamente.');
+    } finally {
+      setCancelandoCita(false);
+    }
   };
+
+  const puedeCancelarCita =
+    selectedCita != null &&
+    (selectedCita.estado === 'Pendiente' || selectedCita.estado === 'Confirmada');
 
   return (
     <div className="space-y-6">
@@ -416,7 +747,17 @@ export default function CitasPage() {
         </div>
         <button
           type="button"
-          onClick={() => setMostrarNuevaCita((v) => !v)}
+          onClick={() => {
+            setMostrarNuevaCita((v) => {
+              if (!v) void refrescarPacientes();
+              return !v;
+            });
+            if (mostrarNuevaCita) {
+              setNuevaCita(NUEVA_CITA_INICIAL);
+              setErrorNuevaCita('');
+              setDniPendienteHistoria('');
+            }
+          }}
           className="px-5 py-2.5 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors shadow-sm shrink-0"
         >
           + Nueva Cita
@@ -441,77 +782,163 @@ export default function CitasPage() {
               )}
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <input
-              placeholder="Paciente"
-              value={nuevaCita.paciente}
-              onChange={(e) => setNuevaCita({ ...nuevaCita, paciente: e.target.value })}
-              onInput={() => {
-                setErrorNuevaCita('');
-                setDniPendienteHistoria('');
-              }}
-              className="rounded-xl border-gray-200 px-3 py-2 text-sm"
-            />
-            <input
-              placeholder="DNI del paciente"
-              value={nuevaCita.dni}
-              onChange={(e) => setNuevaCita({ ...nuevaCita, dni: e.target.value })}
-              onInput={() => {
-                setErrorNuevaCita('');
-                setDniPendienteHistoria('');
-              }}
-              className="rounded-xl border-gray-200 px-3 py-2 text-sm"
-            />
-            <input
-              placeholder="Área clínica / especialidad"
-              value={nuevaCita.areaClinica}
-              onChange={(e) => setNuevaCita({ ...nuevaCita, areaClinica: e.target.value })}
-              onInput={() => {
-                setErrorNuevaCita('');
-                setDniPendienteHistoria('');
-              }}
-              className="rounded-xl border-gray-200 px-3 py-2 text-sm"
-            />
-            <input
-              placeholder="Doctor / especialista"
-              value={nuevaCita.terapeuta}
-              onChange={(e) => setNuevaCita({ ...nuevaCita, terapeuta: e.target.value })}
-              onInput={() => {
-                setErrorNuevaCita('');
-                setDniPendienteHistoria('');
-              }}
-              className="rounded-xl border-gray-200 px-3 py-2 text-sm"
-            />
-            <input
-              type="date"
-              value={nuevaCita.fechaIso}
-              onChange={(e) => setNuevaCita({ ...nuevaCita, fechaIso: e.target.value })}
-              onInput={() => {
-                setErrorNuevaCita('');
-                setDniPendienteHistoria('');
-              }}
-              className="rounded-xl border-gray-200 px-3 py-2 text-sm"
-            />
-            <input
-              type="time"
-              value={nuevaCita.hora}
-              onChange={(e) => setNuevaCita({ ...nuevaCita, hora: e.target.value })}
-              onInput={() => {
-                setErrorNuevaCita('');
-                setDniPendienteHistoria('');
-              }}
-              className="rounded-xl border-gray-200 px-3 py-2 text-sm"
-            />
-            <input
-              placeholder="Notas"
-              value={nuevaCita.notas}
-              onChange={(e) => setNuevaCita({ ...nuevaCita, notas: e.target.value })}
-              onInput={() => {
-                setErrorNuevaCita('');
-                setDniPendienteHistoria('');
-              }}
-              className="rounded-xl border-gray-200 px-3 py-2 text-sm"
-            />
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="md:col-span-2 lg:col-span-3 space-y-2">
+              <PacienteCombobox
+                required
+                items={pacientesRegistrados}
+                cargando={cargandoPacientes}
+                valueKey={nuevaCita.pacienteKey}
+                onChange={(p) => {
+                  if (!p) {
+                    setNuevaCita((prev) => ({
+                      ...prev,
+                      pacienteKey: '',
+                      pacienteBackendId: '',
+                      paciente: '',
+                      dni: '',
+                    }));
+                    return;
+                  }
+                  aplicarPacienteSeleccionado(p);
+                }}
+                hint="Listado sincronizado con Pacientes (admisión + tabla paciente + historias)."
+              />
+              {errorPacientes ? (
+                <p className="text-xs text-amber-700">{errorPacientes}</p>
+              ) : null}
+              {nuevaCita.pacienteKey ? (
+                <div className="flex flex-wrap gap-4 rounded-xl border border-gray-100 bg-gray-50/80 px-3 py-2 text-sm">
+                  <span>
+                    <span className="text-gray-500">Nombre: </span>
+                    <span className="font-medium text-gray-800">{nuevaCita.paciente}</span>
+                  </span>
+                  <span>
+                    <span className="text-gray-500">Documento: </span>
+                    <span className="font-mono text-gray-800">
+                      {nuevaCita.tipoDocumento} {nuevaCita.dni}
+                    </span>
+                  </span>
+                </div>
+              ) : null}
+            </div>
+            <div className="md:col-span-2">
+              <EspecialidadCombobox
+                mode="id"
+                label="Especialidad"
+                required
+                items={especialidades}
+                cargando={cargandoEspecialidades}
+                usarCatalogoExterno
+                valueId={nuevaCita.especialidadId}
+                onChange={(id) => {
+                  setNuevaCita((prev) => ({
+                    ...prev,
+                    especialidadId: id,
+                    terapeuta: '',
+                    medicoBackendId: '',
+                  }));
+                  setErrorNuevaCita('');
+                  setDniPendienteHistoria('');
+                }}
+                placeholder="Buscar especialidad (ej. Neurología)…"
+              />
+            </div>
+            <label className="block space-y-1 md:col-span-2">
+              <span className="text-xs font-semibold text-gray-600">Doctor disponible *</span>
+              {!nuevaCita.especialidadId ? (
+                <p className="text-xs text-gray-500 py-2">Primero elige una especialidad.</p>
+              ) : medicosDisponibles.length > 0 ? (
+                <select
+                  value={nuevaCita.medicoBackendId || nuevaCita.terapeuta}
+                  onChange={(e) => {
+                    const valor = e.target.value;
+                    const medico = medicosDisponibles.find(
+                      (m) => (m.backendId ?? String(m.id)) === valor || nombreMedico(m) === valor
+                    );
+                    setNuevaCita((prev) => ({
+                      ...prev,
+                      medicoBackendId: medico?.backendId ?? '',
+                      terapeuta: medico ? nombreMedico(medico) : valor,
+                    }));
+                    setErrorNuevaCita('');
+                    setDniPendienteHistoria('');
+                  }}
+                  className="w-full rounded-xl border-gray-200 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Seleccionar médico…</option>
+                  {medicosDisponibles.map((m) => (
+                    <option key={m.backendId ?? m.id} value={m.backendId ?? nombreMedico(m)}>
+                      {nombreMedico(m)}
+                      {m.cmp && m.cmp !== '—' ? ` · CMP ${m.cmp}` : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  No hay médicos activos registrados para {especialidadSeleccionada?.nombre}. Regístralos en
+                  Médicos con esa especialidad.
+                </p>
+              )}
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-gray-600">Fecha *</span>
+              <input
+                type="date"
+                value={nuevaCita.fechaIso}
+                onChange={(e) => setNuevaCita({ ...nuevaCita, fechaIso: e.target.value })}
+                onInput={() => {
+                  setErrorNuevaCita('');
+                  setDniPendienteHistoria('');
+                }}
+                className="w-full rounded-xl border-gray-200 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-gray-600">Hora *</span>
+              <input
+                type="time"
+                value={nuevaCita.hora}
+                onChange={(e) => setNuevaCita({ ...nuevaCita, hora: e.target.value })}
+                onInput={() => {
+                  setErrorNuevaCita('');
+                  setDniPendienteHistoria('');
+                }}
+                className="w-full rounded-xl border-gray-200 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs font-semibold text-gray-600">Prioridad de atención *</span>
+              <select
+                value={nuevaCita.prioridad}
+                onChange={(e) =>
+                  setNuevaCita({
+                    ...nuevaCita,
+                    prioridad: e.target.value as CitaPrioridad,
+                  })
+                }
+                className="w-full rounded-xl border-gray-200 px-3 py-2 text-sm bg-white"
+              >
+                {PRIORIDADES_CITA.map((p) => (
+                  <option key={p} value={p}>
+                    {ETIQUETA_PRIORIDAD[p]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block space-y-1 md:col-span-2 lg:col-span-3">
+              <span className="text-xs font-semibold text-gray-600">Notas</span>
+              <input
+                placeholder="Motivo u observaciones de la cita"
+                value={nuevaCita.notas}
+                onChange={(e) => setNuevaCita({ ...nuevaCita, notas: e.target.value })}
+                onInput={() => {
+                  setErrorNuevaCita('');
+                  setDniPendienteHistoria('');
+                }}
+                className="w-full rounded-xl border-gray-200 px-3 py-2 text-sm"
+              />
+            </label>
           </div>
           <div className="flex justify-end gap-2">
             <button
@@ -527,11 +954,77 @@ export default function CitasPage() {
             </button>
             <button
               type="button"
-              onClick={crearNuevaCita}
+              onClick={solicitarConfirmacionCita}
               className="px-4 py-2 rounded-xl text-sm bg-green-600 text-white hover:bg-green-700"
             >
-              Guardar cita
+              Revisar y guardar
             </button>
+          </div>
+        </div>
+      )}
+
+      {mostrarConfirmacion && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-gray-100">
+            <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-3">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-green-100 text-green-700">
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+              </span>
+              <div>
+                <h3 className="text-sm font-semibold text-gray-800">Confirmar registro de cita</h3>
+                <p className="text-xs text-gray-500">Verifica los datos antes de guardar para evitar errores.</p>
+              </div>
+            </div>
+            <div className="px-5 py-4 space-y-3 text-sm">
+              <div className="grid grid-cols-3 gap-2">
+                <p className="text-xs text-gray-500">Paciente</p>
+                <p className="col-span-2 font-medium text-gray-800">{nuevaCita.paciente}</p>
+                <p className="text-xs text-gray-500">Documento</p>
+                <p className="col-span-2 font-mono text-gray-800">
+                  {nuevaCita.tipoDocumento} {nuevaCita.dni}
+                </p>
+                <p className="text-xs text-gray-500">Especialidad</p>
+                <p className="col-span-2 text-gray-800">
+                  {especialidadSeleccionada?.nombre ?? '—'}
+                </p>
+                <p className="text-xs text-gray-500">Doctor</p>
+                <p className="col-span-2 text-gray-800">{nuevaCita.terapeuta}</p>
+                <p className="text-xs text-gray-500">Fecha</p>
+                <p className="col-span-2 text-gray-800">{deIsoDate(nuevaCita.fechaIso) || nuevaCita.fechaIso}</p>
+                <p className="text-xs text-gray-500">Hora</p>
+                <p className="col-span-2 text-gray-800">{nuevaCita.hora}</p>
+                <p className="text-xs text-gray-500">Prioridad</p>
+                <p className="col-span-2">
+                  <PrioridadBadge prioridad={nuevaCita.prioridad} />
+                </p>
+                {nuevaCita.notas.trim() && (
+                  <>
+                    <p className="text-xs text-gray-500">Notas</p>
+                    <p className="col-span-2 text-gray-700">{nuevaCita.notas}</p>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="px-5 py-4 border-t border-gray-100 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMostrarConfirmacion(false)}
+                disabled={guardandoCita}
+                className="px-4 py-2 rounded-xl text-sm border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-50"
+              >
+                Volver a editar
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmarYGuardarCita()}
+                disabled={guardandoCita}
+                className="px-4 py-2 rounded-xl text-sm bg-green-600 text-white hover:bg-green-700 disabled:opacity-50"
+              >
+                {guardandoCita ? 'Guardando…' : 'Confirmar y guardar'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -564,24 +1057,29 @@ export default function CitasPage() {
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
             <h3 className="font-semibold text-gray-700 text-sm">Sistema de colas (Pendientes)</h3>
-            <p className="text-xs text-gray-400 mt-1">Orden automático por ingreso de registro (GET backend de citas).</p>
+            <p className="text-xs text-gray-400 mt-1">
+              Orden: emergencia → urgencia → normal, luego fecha y hora.
+            </p>
           </div>
           <div className="px-3 py-2 rounded-xl bg-yellow-50 border border-yellow-200 text-yellow-800 text-sm font-semibold">
             En cola: {colaPendientes.length}
           </div>
         </div>
-        <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-2">
-          {colaPendientes.slice(0, 6).map((c, i) => (
+        <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-2 max-h-64 overflow-y-auto">
+          {colaPendientes.map((c, i) => (
             <button
               key={c.id}
               type="button"
               onClick={() => setSelectedId(c.id)}
               className="text-left rounded-xl border border-gray-200 px-3 py-2 hover:border-green-300 hover:bg-green-50/40"
             >
-              <p className="text-xs text-gray-400">Turno #{i + 1}</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs text-gray-400">Turno #{i + 1}</p>
+                <PrioridadBadge prioridad={c.prioridad ?? 'normal'} />
+              </div>
               <p className="text-sm font-medium text-gray-700 truncate">{c.paciente}</p>
-              <p className="text-xs text-gray-500 font-mono">DNI: {c.dni}</p>
-              <p className="text-xs text-blue-700 font-medium">Especialidad: {c.areaClinica || 'No definida'}</p>
+              <p className="text-xs text-gray-500 font-mono">{c.tipoDocumento || 'DNI'}: {c.dni}</p>
+              <p className="text-xs text-blue-700 font-medium">{etiquetaAreaEspecialidad(c)}</p>
               <p className="text-xs text-gray-500">{c.fecha} · {c.hora}</p>
               <p className="text-xs font-semibold text-amber-700">{tiempoEsperaCola(c)}</p>
             </button>
@@ -593,20 +1091,41 @@ export default function CitasPage() {
       </div>
 
       {/* Filters */}
-      <div className="flex items-center gap-2 flex-wrap">
-        {estados.map((e) => (
-          <button
-            key={e}
-            onClick={() => setFiltroEstado(e)}
-            className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
-              filtroEstado === e
-                ? 'bg-green-600 text-white shadow-md'
-                : 'bg-white text-gray-600 border border-gray-200 hover:border-green-300 hover:text-green-700'
-            }`}
-          >
-            {e}
-          </button>
-        ))}
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider mr-1">Estado</span>
+          {estados.map((e) => (
+            <button
+              key={e}
+              type="button"
+              onClick={() => setFiltroEstado(e)}
+              className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
+                filtroEstado === e
+                  ? 'bg-green-600 text-white shadow-md'
+                  : 'bg-white text-gray-600 border border-gray-200 hover:border-green-300 hover:text-green-700'
+              }`}
+            >
+              {e}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider mr-1">Prioridad</span>
+          {(['Todas', ...PRIORIDADES_CITA] as const).map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => setFiltroPrioridad(p)}
+              className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
+                filtroPrioridad === p
+                  ? 'bg-slate-800 text-white shadow-md'
+                  : 'bg-white text-gray-600 border border-gray-200 hover:border-slate-400'
+              }`}
+            >
+              {p === 'Todas' ? 'Todas' : ETIQUETA_PRIORIDAD[p]}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Main Grid */}
@@ -619,17 +1138,19 @@ export default function CitasPage() {
               <thead className="bg-gray-50/80">
                 <tr className="text-gray-500 text-xs uppercase tracking-wider">
                   <th className="p-4 text-left font-medium">Paciente</th>
+                  <th className="p-4 text-left font-medium">Prioridad</th>
                   <th className="p-4 text-left font-medium">Especialidad</th>
                   <th className="p-4 text-left font-medium">Fecha</th>
                   <th className="p-4 text-left font-medium">Hora</th>
                   <th className="p-4 text-left font-medium">Estado</th>
+                  <th className="p-4 text-left font-medium">Cola</th>
                   <th className="p-4 text-left font-medium">Acción</th>
                 </tr>
               </thead>
               <tbody>
                 {top5Proximas.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="p-6 text-center text-gray-400 text-sm">
+                    <td colSpan={8} className="p-6 text-center text-gray-400 text-sm">
                       No hay citas próximas que coincidan con el filtro.
                     </td>
                   </tr>
@@ -667,7 +1188,10 @@ export default function CitasPage() {
                             </div>
                           </div>
                         </td>
-                        <td className="p-4 text-gray-600 font-mono text-xs">{cita.dni}</td>
+                        <td className="p-4">
+                          <PrioridadBadge prioridad={cita.prioridad ?? 'normal'} />
+                        </td>
+                        <td className="p-4 text-gray-600 text-xs">{etiquetaAreaEspecialidad(cita)}</td>
                         <td className="p-4 text-gray-600">{cita.fecha}</td>
                         <td className="p-4 text-gray-600 font-medium">{cita.hora}</td>
                         <td className="p-4">
@@ -704,11 +1228,14 @@ export default function CitasPage() {
           {selectedCita ? (
             <>
               <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
-                <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
                   <h3 className="font-semibold text-gray-700">Detalle de cita</h3>
-                  <span className={`px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[selectedCita.estado]}`}>
-                    {selectedCita.estado}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <PrioridadBadge prioridad={selectedCita.prioridad ?? 'normal'} />
+                    <span className={`px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[selectedCita.estado]}`}>
+                      {selectedCita.estado}
+                    </span>
+                  </div>
                 </div>
 
                 {selectedCita.estado === 'Pendiente' && (
@@ -723,8 +1250,10 @@ export default function CitasPage() {
                     <p className="text-sm font-medium text-gray-700">{selectedCita.paciente}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-gray-400 mb-1">DNI</p>
-                    <p className="text-sm font-mono font-semibold text-gray-700">{selectedCita.dni}</p>
+                    <p className="text-xs text-gray-400 mb-1">Documento</p>
+                    <p className="text-sm font-mono font-semibold text-gray-700">
+                      {selectedCita.tipoDocumento || 'DNI'}: {selectedCita.dni}
+                    </p>
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
@@ -738,27 +1267,77 @@ export default function CitasPage() {
                   </div>
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Especialidad</p>
-                    <p className="text-sm font-medium text-gray-700">{selectedCita.areaClinica}</p>
+                    <p className="text-sm font-medium text-gray-700">{etiquetaAreaEspecialidad(selectedCita)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Doctor/Especialista</p>
                     <p className="text-sm font-medium text-gray-700">{selectedCita.terapeuta}</p>
                   </div>
                   <div>
+                    <p className="text-xs text-gray-400 mb-1">Prioridad</p>
+                    <PrioridadBadge prioridad={selectedCita.prioridad ?? 'normal'} />
+                  </div>
+                  <div>
                     <p className="text-xs text-gray-400 mb-1">Notas</p>
                     <p className="text-sm text-gray-600">{selectedCita.notas}</p>
                   </div>
+                  {selectedCita.estado === 'Cancelada' && selectedCita.motivoCancelacion && (
+                    <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2">
+                      <p className="text-xs font-semibold text-red-800 mb-1">Motivo de cancelación</p>
+                      <p className="text-sm text-red-900">{selectedCita.motivoCancelacion}</p>
+                    </div>
+                  )}
                 </div>
 
                 {!editando && (
-                  <div className="flex gap-2 mt-5">
+                  <div className="space-y-2 mt-5">
+                    {errorConfirmacionCita && (
+                      <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                        {errorConfirmacionCita}
+                      </div>
+                    )}
+                    {selectedCita.estado === 'Pendiente' ? (
+                      <button
+                        type="button"
+                        onClick={() => void aceptarCitaYAbrirSeguimiento(selectedCita)}
+                        disabled={confirmandoCitaId === selectedCita.id}
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-semibold hover:bg-emerald-700 transition-colors disabled:opacity-50"
+                      >
+                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                        </svg>
+                        {confirmandoCitaId === selectedCita.id
+                          ? 'Aceptando y abriendo seguimiento…'
+                          : 'Aceptar cita y abrir seguimiento'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => irASeguimientoClinico(selectedCita)}
+                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-semibold hover:bg-green-700 transition-colors"
+                      >
+                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                        </svg>
+                        Iniciar seguimiento clínico
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={abrirEdicion}
-                      className="flex-1 px-4 py-2 bg-green-600 text-white rounded-xl text-sm font-medium hover:bg-green-700 transition-colors"
+                      className="w-full px-4 py-2 bg-white border border-gray-200 text-gray-700 rounded-xl text-sm font-medium hover:bg-gray-50 transition-colors"
                     >
                       Editar fecha y hora
                     </button>
+                    {puedeCancelarCita && (
+                      <button
+                        type="button"
+                        onClick={abrirModalCancelar}
+                        className="w-full px-4 py-2 bg-white border border-red-200 text-red-700 rounded-xl text-sm font-medium hover:bg-red-50 transition-colors"
+                      >
+                        Cancelar cita…
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -855,16 +1434,21 @@ export default function CitasPage() {
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium text-gray-700 truncate">{item.areaClinica}</p>
-                            <p className="text-[11px] text-gray-500 font-mono">DNI: {item.dni}</p>
+                            <p className="text-[11px] text-gray-500 font-mono">
+                              {item.tipoDocumento || 'DNI'}: {item.dni}
+                            </p>
                             <p className="text-xs text-gray-400">
                               {item.hora} · <span className="font-medium">{item.fecha}</span>
                             </p>
                           </div>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${estadoStyles[item.estado]}`}
-                          >
-                            {item.estado}
-                          </span>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <PrioridadBadge prioridad={item.prioridad ?? 'normal'} />
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${estadoStyles[item.estado]}`}
+                            >
+                              {item.estado}
+                            </span>
+                          </div>
                         </div>
                       );
                     })}
@@ -887,6 +1471,71 @@ export default function CitasPage() {
           )}
         </div>
       </div>
+
+      {mostrarCancelarCita && selectedCita && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
+          <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl border border-gray-100">
+            <div className="px-5 py-4 border-b border-gray-100 flex items-center gap-3">
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-red-100 text-red-700">
+                <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </span>
+              <div>
+                <h3 className="text-sm font-semibold text-gray-800">Cancelar cita</h3>
+                <p className="text-xs text-gray-500">
+                  {selectedCita.paciente} · {selectedCita.fecha} {selectedCita.hora}
+                </p>
+              </div>
+            </div>
+            <div className="px-5 py-4 space-y-3">
+              <p className="text-sm text-gray-600">
+                Indica el motivo de la cancelación. Este dato quedará registrado en la cita.
+              </p>
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-gray-600">Motivo *</span>
+                <textarea
+                  value={motivoCancelacion}
+                  onChange={(e) => {
+                    setMotivoCancelacion(e.target.value);
+                    setErrorCancelacion('');
+                  }}
+                  rows={4}
+                  placeholder="Ej. paciente no se presentó, reprogramación solicitada…"
+                  className="w-full rounded-xl border-gray-200 px-3 py-2 text-sm resize-none"
+                />
+              </label>
+              {errorCancelacion && (
+                <p className="text-sm text-red-700 rounded-lg border border-red-200 bg-red-50 px-3 py-2">
+                  {errorCancelacion}
+                </p>
+              )}
+            </div>
+            <div className="px-5 py-4 border-t border-gray-100 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMostrarCancelarCita(false);
+                  setMotivoCancelacion('');
+                  setErrorCancelacion('');
+                }}
+                disabled={cancelandoCita}
+                className="px-4 py-2 rounded-xl text-sm border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-50"
+              >
+                Volver
+              </button>
+              <button
+                type="button"
+                onClick={() => void ejecutarCancelacionCita()}
+                disabled={cancelandoCita}
+                className="px-4 py-2 rounded-xl text-sm bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {cancelandoCita ? 'Cancelando…' : 'Confirmar cancelación'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

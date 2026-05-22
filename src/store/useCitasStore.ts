@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { citasData, parseFechaDDMMYYYY, type Cita } from '@/data/citasMock';
+import { parseFechaDDMMYYYY, type Cita } from '@/data/citasMock';
 
 type CitasState = {
   citas: Cita[];
@@ -18,7 +18,7 @@ function ordenarPorProximidad(citas: Cita[]): Cita[] {
 }
 
 export const useCitasStore = create<CitasState>((set) => ({
-  citas: ordenarPorProximidad(citasData),
+  citas: [],
   setCitas: (citas) => set({ citas: ordenarPorProximidad(citas) }),
   addCita: (cita) =>
     set((state) => {

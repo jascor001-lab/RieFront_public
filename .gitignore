@@ -16,6 +16,9 @@
 # production
 /build
 
+# Overlay local de especialidad médico (hasta que Nest devuelva el campo en GET)
+/data/
+
 # misc
 .DS_Store
 *.pem
