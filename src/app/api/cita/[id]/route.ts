@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
+import { fetchBackend } from '@/lib/backendProxy';
 import { getBackendCitaBase, getBackendOrigin } from '@/lib/backendOrigin';
 
 function baseCitaTargets(id: string): string[] {
@@ -14,6 +16,7 @@ function baseCitaTargets(id: string): string[] {
 }
 
 async function proxyConBody(
+  req: Request,
   id: string,
   method: 'PATCH' | 'PUT',
   body: unknown
@@ -24,12 +27,11 @@ async function proxyConBody(
 
   for (const target of targets) {
     try {
-      const res = await fetch(target, {
+      const res = await fetchBackend(target, {
         method,
+        req,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        cache: 'no-store',
-        signal: AbortSignal.timeout(14_000),
       });
       const contentType = res.headers.get('content-type') || '';
       const responseBody = contentType.includes('application/json')
@@ -46,9 +48,7 @@ async function proxyConBody(
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de citas',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }
@@ -64,9 +64,9 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   } catch {
     return NextResponse.json({ message: 'JSON inválido' }, { status: 400 });
   }
-  const res = await proxyConBody(id, 'PATCH', body);
+  const res = await proxyConBody(req, id, 'PATCH', body);
   if (res.status === 404 || res.status === 405) {
-    const fallback = await proxyConBody(id, 'PUT', body);
+    const fallback = await proxyConBody(req, id, 'PUT', body);
     return NextResponse.json(fallback.body, { status: fallback.status });
   }
   return NextResponse.json(res.body, { status: res.status });
@@ -80,6 +80,6 @@ export async function PUT(req: Request, ctx: { params: Promise<{ id: string }> }
   } catch {
     return NextResponse.json({ message: 'JSON inválido' }, { status: 400 });
   }
-  const res = await proxyConBody(id, 'PUT', body);
+  const res = await proxyConBody(req, id, 'PUT', body);
   return NextResponse.json(res.body, { status: res.status });
 }

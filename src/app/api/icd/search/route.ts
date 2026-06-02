@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getBackendIcdSearchUrl } from '@/lib/backendOrigin';
+import { allowDevLogs, devErrorSpread } from '@/lib/security';
 
 const BACKEND_TIMEOUT_MS = 8_000;
 
@@ -30,10 +31,8 @@ export async function GET(req: Request) {
     return NextResponse.json(
       {
         message: 'No se pudo conectar con el servicio de enfermedades (CIE)',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-          target,
-        }),
+        ...devErrorSpread(err),
+        ...(allowDevLogs() ? { target } : {}),
       },
       { status: 502 }
     );

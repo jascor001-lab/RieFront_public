@@ -37,6 +37,53 @@ export function alergiaPacienteVacia(): AlergiaPacienteItem {
   };
 }
 
+/** Texto para resumen clínico (paso 2): prioriza alergias reales sobre la marca «sin alergias». */
+export function textoResumenAlergias(
+  alergias: AlergiaPacienteItem[] | undefined,
+  sinAlergias?: boolean
+): string {
+  const reales = (alergias ?? []).filter((a) => !esCatalogoSinAlergias(a));
+  if (reales.length > 0) {
+    return reales
+      .map((a) => {
+        const nombre = a.nombre.trim() || a.catalogoId;
+        const extras: string[] = [];
+        if (a.severidad && a.severidad !== 'Leve') extras.push(a.severidad);
+        if (a.estadoClinico && a.estadoClinico !== 'Activa') extras.push(a.estadoClinico);
+        return extras.length ? `${nombre} (${extras.join(' · ')})` : nombre;
+      })
+      .join('; ');
+  }
+  if (sinAlergias) return 'No presenta alergias';
+  return '—';
+}
+
+/** Prioriza lo elegido en la consulta actual; BD solo si el formulario no trae alergias reales. */
+export function fusionarAlergiasConsulta(
+  form: { alergias?: AlergiaPacienteItem[]; sinAlergias?: boolean },
+  desdeBd: { alergias: AlergiaPacienteItem[]; sinAlergias: boolean }
+): { alergias: AlergiaPacienteItem[]; sinAlergias: boolean } {
+  const realesForm = (form.alergias ?? []).filter((a) => !esCatalogoSinAlergias(a));
+  const realesBd = desdeBd.alergias.filter((a) => !esCatalogoSinAlergias(a));
+
+  if (realesForm.length > 0) {
+    return { alergias: realesForm, sinAlergias: false };
+  }
+  if (realesBd.length > 0) {
+    return { alergias: realesBd, sinAlergias: false };
+  }
+  if (form.sinAlergias || desdeBd.sinAlergias) {
+    const marcador =
+      (form.alergias ?? []).find(esCatalogoSinAlergias) ??
+      desdeBd.alergias.find(esCatalogoSinAlergias);
+    return {
+      alergias: marcador ? [marcador] : [],
+      sinAlergias: true,
+    };
+  }
+  return { alergias: [], sinAlergias: false };
+}
+
 export function validarAlergiasPaciente(
   alergias: AlergiaPacienteItem[],
   catalogo: CatalogoAlergiaItem[],

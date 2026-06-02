@@ -1,14 +1,8 @@
 // components/historia-clinica/ClinicalTabs.tsx
+import { MODULOS_EXPEDIENTE } from '@/lib/expedienteTerapeutico';
+
 export const ClinicalTabs = () => {
-  const tabs = [
-    'Datos',
-    'Motivo',
-    'Antecedentes',
-    'Evaluación',
-    'Diagnóstico',
-    'Plan',
-    'Observación',
-  ];
+  const tabs = MODULOS_EXPEDIENTE.map((m) => m.label);
 
   return (
     <div className="flex gap-6 border-b text-sm">

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
+import { fetchBackend } from '@/lib/backendProxy';
 import { getBackendPacienteBase } from '@/lib/backendOrigin';
 
 type RouteParams = { params: Promise<{ id: string }> };
@@ -25,12 +27,11 @@ export async function PATCH(req: Request, { params }: RouteParams) {
 
   for (const target of targets) {
     try {
-      const backendResponse = await fetch(target, {
+      const backendResponse = await fetchBackend(target, {
         method: 'PATCH',
+        req,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        cache: 'no-store',
-        signal: AbortSignal.timeout(14_000),
       });
 
       const contentType = backendResponse.headers.get('content-type') || '';
@@ -48,9 +49,7 @@ export async function PATCH(req: Request, { params }: RouteParams) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de pacientes',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

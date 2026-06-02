@@ -20,7 +20,14 @@ function idDe(item: Record<string, unknown>): string {
 }
 
 function nombreDe(item: Record<string, unknown>): string {
-  return str(item.nombre ?? item.name ?? item.descripcion ?? item.label);
+  return str(
+    item.nombre ??
+      item.nombre_medi ??
+      item.nombre_medico ??
+      item.name ??
+      item.descripcion ??
+      item.label
+  );
 }
 
 export function esRespuestaStubCatalogoMedicamento(body: unknown): boolean {
@@ -96,4 +103,26 @@ export function etiquetaMedicamento(item: CatalogoMedicamentoItem): string {
     return `${item.nombre} (${item.principioActivo})`;
   }
   return item.nombre;
+}
+
+function normalizarQueryMedicamento(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function filtrarMedicamentosCatalogo(
+  items: CatalogoMedicamentoItem[],
+  query: string
+): CatalogoMedicamentoItem[] {
+  const q = normalizarQueryMedicamento(query);
+  if (!q) return items;
+  return items.filter((m) => {
+    const blob = [m.nombre, m.codigo ?? '', m.principioActivo ?? '', m.descripcion]
+      .join(' ')
+      .toLowerCase();
+    return normalizarQueryMedicamento(blob).includes(q);
+  });
 }

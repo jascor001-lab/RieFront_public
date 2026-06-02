@@ -15,6 +15,8 @@ export type Medico = {
   especialidadId?: string;
   /** Todas las especialidades asignadas en Nest. */
   especialidadesIds?: string[];
+  /** Tabla maestra tipo de especialista (fonoaudiólogo, TO, etc.). */
+  tipoEspecialistaId?: string;
   telefono: string;
   email: string;
   estado: MedicoEstado;

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
+import { fetchBackend, proxyGetJson } from '@/lib/backendProxy';
 import {
   buildCitaNestPostPayload,
   citaInputDesdeBody,
@@ -13,37 +15,12 @@ function baseCitaTargets(): string[] {
   return [primary, `${primary}/`, legacy, `${legacy}/`];
 }
 
-export async function GET() {
-  const targets = baseCitaTargets();
-  let lastStatus = 502;
-  let lastBody: unknown = { message: 'No se pudo conectar con el servicio de citas' };
-
-  for (const target of targets) {
-    try {
-      const res = await fetch(target, { method: 'GET', cache: 'no-store' });
-      const contentType = res.headers.get('content-type') || '';
-      const body = contentType.includes('application/json')
-        ? await res.json()
-        : { message: await res.text() };
-
-      if (res.status !== 404 || target === targets[targets.length - 1]) {
-        return NextResponse.json(body, { status: res.status });
-      }
-
-      lastStatus = res.status;
-      lastBody = body;
-    } catch (err) {
-      lastStatus = 502;
-      lastBody = {
-        message: 'No se pudo conectar con el servicio de citas',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
-      };
-    }
-  }
-
-  return NextResponse.json(lastBody, { status: lastStatus });
+export async function GET(req: Request) {
+  return proxyGetJson(
+    req,
+    baseCitaTargets(),
+    'No se pudo conectar con el servicio de citas'
+  );
 }
 
 export async function POST(req: Request) {
@@ -90,11 +67,11 @@ export async function POST(req: Request) {
 
   for (const target of targets) {
     try {
-      const res = await fetch(target, {
+      const res = await fetchBackend(target, {
         method: 'POST',
+        req,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-        cache: 'no-store',
       });
       const contentType = res.headers.get('content-type') || '';
       const responseBody = contentType.includes('application/json')
@@ -111,9 +88,7 @@ export async function POST(req: Request) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de citas',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

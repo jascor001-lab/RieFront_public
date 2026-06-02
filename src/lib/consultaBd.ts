@@ -1,10 +1,6 @@
 /** Consulta inicial del seguimiento — contrato Nest `POST /consulta` (CreateConsultaDto). */
 
-import {
-  parsearAlergiasDesdeConsulta,
-  validarAlergiasPaciente,
-  type AlergiaPacienteItem,
-} from '@/lib/alergiaPacienteBd';
+import { parsearAlergiasDesdeConsulta } from '@/lib/alergiaPacienteBd';
 import { calcularImcDesdePesoTalla, toNumberOrNull, toTextOrNull } from '@/lib/registroSeguimientoBd';
 
 export type EstadoConsultaBackend = 'EN_ESPERA' | 'EN_CURSO' | 'FINALIZADA';
@@ -20,17 +16,17 @@ export const ESTADOS_PACIENTE_CONSULTA: EstadoPacienteBackend[] = [
 ];
 
 export const OPCIONES_ESTADO_PACIENTE_CONSULTA: { value: EstadoPacienteBackend; label: string }[] = [
-  { value: 'TRANQUILO', label: 'Tranquilo' },
+  { value: 'TRANQUILO', label: 'Regulado / colaborador' },
   { value: 'ESTABLE', label: 'Estable' },
-  { value: 'ALTERADO', label: 'Alterado' },
-  { value: 'CRITICO', label: 'Crítico' },
+  { value: 'ALTERADO', label: 'Desregulado / en activación' },
+  { value: 'CRITICO', label: 'Alta intensidad / requiere contención' },
 ];
 
 /** Opciones del bloque «Condición del paciente» (expediente, debajo de alergias). */
 export const OPCIONES_CONDICION_PACIENTE_EXPEDIENTE: { value: string; label: string }[] = [
-  { value: 'Estable', label: 'Estable' },
-  { value: 'En observación', label: 'En observación' },
-  { value: 'Crítico', label: 'Crítico' },
+  { value: 'Estable', label: 'Estable en el programa' },
+  { value: 'En observación', label: 'En seguimiento estrecho' },
+  { value: 'Crítico', label: 'Prioridad alta / riesgo elevado' },
 ];
 
 export const CONDICION_PACIENTE_DEFAULT = 'Estable';
@@ -76,25 +72,21 @@ export type EvaluacionSeguimientoInput = {
   temperatura?: string | number | null;
   imc?: string | number | null;
   motivoConsulta?: string | null;
-  /** Marca explícita: el paciente no tiene alergias (bloquea el catálogo). */
-  sinAlergias?: boolean;
-  /** Alergias del paciente (catálogo + severidad + estado). */
-  alergias?: AlergiaPacienteItem[];
   /** Solo UI local; no se envía a POST /consulta. */
   medicamentos?: string | null;
   diagnosticoCie10?: string | null;
   /** Nombre OMS (solo UI; no se envía a POST /consulta). */
   diagnosticoCie10Nombre?: string | null;
   estadoConsulta?: EstadoConsultaBackend;
+  /** Solo UI / lectura desde BD si el backend lo devuelve; no se envía en POST /consulta. */
   estadoPaciente?: EstadoPacienteBackend;
-  /** Condición clínica del expediente (`POST /api/paciente/{id}/condiciones`). Distinta de `estado_paciente` en consulta. */
+  /** Condición clínica del expediente (`POST /api/paciente/{id}/condiciones`). */
   condicionPaciente?: string | null;
 };
 
 /** Body exacto para `POST /consulta` (CreateConsultaDto). */
 export type ConsultaPostPayload = {
   estado_consulta: EstadoConsultaBackend;
-  estado_paciente: EstadoPacienteBackend;
   medico_id: string;
   paciente_id: string;
   motivo?: string | null;
@@ -129,9 +121,6 @@ function motivoConsultaComoTexto(form: EvaluacionSeguimientoInput): string | und
 export function validarEvaluacionSeguimientoParaBd(
   form: EvaluacionSeguimientoInput
 ): string | null {
-  const errAlergias = validarAlergiasPaciente(form.alergias ?? [], [], !!form.sinAlergias);
-  if (errAlergias) return errAlergias;
-
   const peso = toNumberOrNull(form.peso);
   const talla = toNumberOrNull(form.talla);
   if (peso != null && (peso < 1 || peso > 350)) {
@@ -160,7 +149,6 @@ export function buildConsultaPostPayload(
 
   const payload: ConsultaPostPayload = {
     estado_consulta: form.estadoConsulta ?? 'EN_ESPERA',
-    estado_paciente: normalizarEstadoPacienteConsulta(form.estadoPaciente),
     medico_id: ids.medicoId.trim(),
     paciente_id: ids.pacienteId.trim(),
     motivo: motivo ?? null,
@@ -180,10 +168,9 @@ export function consultaPostPayloadDesdeRecord(
   record: Record<string, unknown>,
   ids: { pacienteId: string; medicoId: string; citaId?: string | null }
 ): ConsultaPostPayload {
-  if (record.estado_consulta != null && record.estado_paciente != null && record.motivo !== undefined) {
+  if (record.estado_consulta != null && record.motivo !== undefined) {
     const payload: ConsultaPostPayload = {
       estado_consulta: (record.estado_consulta as EstadoConsultaBackend) ?? 'EN_ESPERA',
-      estado_paciente: normalizarEstadoPacienteConsulta(record.estado_paciente),
       medico_id: String(record.medico_id ?? ids.medicoId).trim(),
       paciente_id: String(record.paciente_id ?? ids.pacienteId).trim(),
       motivo: toTextOrNull(record.motivo),
@@ -208,13 +195,6 @@ export function consultaPostPayloadDesdeRecord(
       motivoConsulta: toTextOrNull(record.motivoConsulta) ?? toTextOrNull(record.motivo),
       diagnosticoCie10: toTextOrNull(record.diagnostico_cie10),
       estadoConsulta: record.estado_consulta as EvaluacionSeguimientoInput['estadoConsulta'],
-      estadoPaciente: normalizarEstadoPacienteConsulta(
-        record.estado_paciente ?? record.estadoPaciente
-      ),
-      sinAlergias: Boolean(record.sinAlergias),
-      alergias: Array.isArray(record.alergias)
-        ? (record.alergias as EvaluacionSeguimientoInput['alergias'])
-        : [],
     },
     ids
   );
@@ -228,13 +208,10 @@ export function evaluacionSeguimientoVacio(): EvaluacionSeguimientoInput {
     temperatura: '',
     imc: '',
     motivoConsulta: '',
-    sinAlergias: false,
-    alergias: [],
     medicamentos: '',
     diagnosticoCie10: '',
     diagnosticoCie10Nombre: '',
     estadoConsulta: 'EN_ESPERA',
-    estadoPaciente: 'TRANQUILO',
     condicionPaciente: CONDICION_PACIENTE_DEFAULT,
   };
 }
@@ -287,7 +264,7 @@ export function mapConsultaDesdeApi(item: Record<string, unknown>): EvaluacionSe
     const motivoRaw = toTextOrNull(item.motivo);
     if (motivoRaw) motivoConsulta = motivoConsultaTextoLimpio(motivoRaw);
   }
-  const { alergias, medicamentosLines, sinAlergias } = parsearAlergiasDesdeConsulta(meds);
+  const { medicamentosLines } = parsearAlergiasDesdeConsulta(meds);
   const medicamentosLimpios = medicamentosLines.filter(
     (line) =>
       !/^Motivo de consulta:/i.test(line) &&
@@ -304,8 +281,6 @@ export function mapConsultaDesdeApi(item: Record<string, unknown>): EvaluacionSe
     temperatura: item.temperatura != null ? String(item.temperatura) : '',
     imc: imc != null ? String(imc) : '',
     motivoConsulta,
-    sinAlergias,
-    alergias,
     medicamentos: medicamentosLimpios.join('\n'),
     estadoConsulta: (item.estado_consulta as EstadoConsultaBackend) ?? 'EN_ESPERA',
     estadoPaciente: normalizarEstadoPacienteConsulta(item.estado_paciente),
@@ -351,4 +326,76 @@ export function extractConsultaPorPacienteId(
     }
   }
   return latest;
+}
+
+export type ConsultaPacienteItem = {
+  id: string;
+  fecha: string;
+  motivo: string;
+  estadoConsulta: string;
+};
+
+function filasConsultaDesdePayload(payload: unknown): Record<string, unknown>[] {
+  if (Array.isArray(payload)) {
+    return payload.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+  }
+  if (payload && typeof payload === 'object') {
+    const o = payload as Record<string, unknown>;
+    if (Array.isArray(o.value)) {
+      return o.value.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+    }
+    if (Array.isArray(o.data)) {
+      return o.data.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object');
+    }
+    return [o];
+  }
+  return [];
+}
+
+/** Todas las consultas de un paciente (más reciente primero). */
+export function extractConsultasPorPacienteId(
+  payload: unknown,
+  pacienteId: string
+): ConsultaPacienteItem[] {
+  const idNorm = pacienteId.trim().toLowerCase();
+  if (!idNorm) return [];
+
+  const items: { row: Record<string, unknown>; ms: number }[] = [];
+  for (const item of filasConsultaDesdePayload(payload)) {
+    const pid = String(item.paciente_id ?? item.pacienteId ?? '')
+      .trim()
+      .toLowerCase();
+    if (pid !== idNorm) continue;
+    const id = String(item.id ?? '').trim();
+    if (!id) continue;
+    const ts = String(
+      item.updated_at ?? item.fecha_actualizacion ?? item.created_at ?? item.fecha ?? ''
+    ).trim();
+    const ms = ts ? new Date(ts.replace(' ', 'T')).getTime() : 0;
+    const motivoRaw = toTextOrNull(item.motivo) ?? '';
+    const motivo = motivoConsultaTextoLimpio(motivoRaw) || motivoRaw.slice(0, 80);
+    items.push({
+      row: item,
+      ms,
+    });
+  }
+
+  items.sort((a, b) => b.ms - a.ms);
+  return items.map(({ row, ms }, i) => {
+    const fecha =
+      String(row.updated_at ?? row.created_at ?? row.fecha ?? '').trim() ||
+      (ms ? new Date(ms).toLocaleString('es-PE', { timeZone: 'America/Lima' }) : '');
+    return {
+      id: String(row.id ?? '').trim(),
+      fecha,
+      motivo: motivoConsultaTextoLimpio(toTextOrNull(row.motivo) ?? '') || 'Consulta',
+      estadoConsulta: String(row.estado_consulta ?? row.estadoConsulta ?? '').trim(),
+    };
+  });
+}
+
+export function etiquetaConsultaEnLista(c: ConsultaPacienteItem, index: number): string {
+  const f = c.fecha ? c.fecha.slice(0, 16) : `Atención ${index + 1}`;
+  const mot = c.motivo.length > 48 ? `${c.motivo.slice(0, 48)}…` : c.motivo;
+  return `${f} — ${mot}`;
 }

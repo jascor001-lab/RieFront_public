@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendEvolucionBase } from '@/lib/backendOrigin';
 
 const BACKEND_URL = () => `${getBackendEvolucionBase()}/`;
@@ -22,9 +23,7 @@ export async function GET() {
     return NextResponse.json(
       {
         message: `No se pudo conectar con el servicio de evolución clínica. ${hint}`,
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       },
       { status: 502 }
     );
@@ -59,9 +58,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         message: `No se pudo conectar con el servicio de evolución clínica. ${hint}`,
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       },
       { status: 502 }
     );

@@ -43,12 +43,11 @@ export function useMedicosPorEspecialidad(especialidadNombre: string) {
   }, [especialidades, especialidadNombre]);
 
   const medicosDisponibles = useMemo(() => {
-    if (!especialidadSeleccionada) return [];
-    return medicos
-      .filter((m) => m.estado === 'Activo')
-      .filter((m) =>
-        medicoAtiendeEspecialidad(m.especialidad, especialidadSeleccionada, m.especialidadesIds)
-      );
+    const activos = medicos.filter((m) => m.estado === 'Activo');
+    if (!especialidadSeleccionada) return activos;
+    return activos.filter((m) =>
+      medicoAtiendeEspecialidad(m.especialidad, especialidadSeleccionada, m.especialidadesIds)
+    );
   }, [medicos, especialidadSeleccionada]);
 
   return {

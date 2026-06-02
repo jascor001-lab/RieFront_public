@@ -3,6 +3,7 @@
 import { useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuthStore } from '@/store/useAuthStore';
+import { logger } from '@/lib/logger';
 
 function CallbackHandler() {
   const router = useRouter();
@@ -38,8 +39,9 @@ function CallbackHandler() {
 
         // Redirigir a la vista tablero del front
         router.push('/dashboard');
-      } catch (error) {
-        console.error('Error decodificando el token:', error);
+      } catch {
+        logger.error('Token SSO inválido');
+        localStorage.removeItem('token');
         useAuthStore.setState({ error: 'Token inválido', isLoading: false });
         router.push('/login');
       }

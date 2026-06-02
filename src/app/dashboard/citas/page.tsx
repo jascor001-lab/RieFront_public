@@ -1,13 +1,17 @@
-﻿// app/dashboard/citas/page.tsx
+// app/dashboard/citas/page.tsx
 'use client';
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import { FechaInput } from '@/components/ui/FechaInput';
 import {
+  ESTILO_SITUACION_CITA,
+  ETIQUETA_SITUACION_CITA,
   fechaHoyPeruStr,
   parseFechaDDMMYYYY,
   type Cita,
+  type CitaEstado,
 } from '@/data/citasMock';
 import {
   aplicarTipoDocumentoDesdeMapa,
@@ -18,9 +22,11 @@ import {
   parseTiposDocumentoApi,
   type TipoDocumentoItem,
 } from '@/lib/tipoDocumento';
+import { fetchApi } from '@/lib/clientFetch';
 import {
   buildCitaNestPatchCancelar,
   buildCitaNestPostPayload,
+  normalizarSituacionCitaUi,
   validarCitaInput,
 } from '@/lib/citaBd';
 import { EspecialidadCombobox } from '@/components/ui/EspecialidadCombobox';
@@ -41,12 +47,19 @@ import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useCitasStore } from '@/store/useCitasStore';
 import { useMedicosStore, type Medico } from '@/store/useMedicosStore';
 
-const estadoStyles: Record<string, string> = {
-  Confirmada: 'bg-green-100 text-green-700',
-  Pendiente: 'bg-yellow-100 text-yellow-700',
-  Cancelada: 'bg-red-100 text-red-700',
-  Completada: 'bg-blue-100 text-blue-700',
+const URGENCIAS_FILTRO = ['Todos', 'Alta', 'Media', 'Baja'] as const;
+const URGENCIA_A_PRIORIDAD: Record<string, CitaPrioridad> = {
+  Alta: 'emergencia',
+  Media: 'urgencia',
+  Baja: 'normal',
 };
+const SITUACIONES_FILTRO = ['Todas', 'Programada', 'Atendida', 'Canceladas'] as const;
+
+function citaCoincideFiltroSituacion(cita: Cita, filtro: string): boolean {
+  if (filtro === 'Todas') return true;
+  if (filtro === 'Canceladas') return cita.estado === 'Cancelada';
+  return cita.estado === filtro;
+}
 
 const MESES_CORTOS = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
 
@@ -89,12 +102,24 @@ function ordenarColaPendientes(citas: Cita[]): Cita[] {
   });
 }
 
-function PrioridadBadge({ prioridad }: { prioridad: CitaPrioridad }) {
+/** Urgencia de atención (UI «Estado»: Alta, Media, Baja). */
+function UrgenciaBadge({ prioridad }: { prioridad: CitaPrioridad }) {
   return (
     <span
       className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${ESTILO_PRIORIDAD[prioridad]}`}
     >
       {ETIQUETA_PRIORIDAD[prioridad]}
+    </span>
+  );
+}
+
+/** Situación de la cita (UI «Prioridad»: Programada, Atendida, Cancelada). */
+function SituacionBadge({ situacion }: { situacion: CitaEstado }) {
+  return (
+    <span
+      className={`inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${ESTILO_SITUACION_CITA[situacion]}`}
+    >
+      {ETIQUETA_SITUACION_CITA[situacion]}
     </span>
   );
 }
@@ -166,7 +191,11 @@ function nombreMedico(m: Medico): string {
   return `${m.nombres} ${m.apellidos}`.trim();
 }
 
-function StatIcon({ tipo }: { tipo: 'hoy' | 'confirmadas' | 'pendientes' | 'canceladas' | 'completadas' }) {
+function StatIcon({
+  tipo,
+}: {
+  tipo: 'hoy' | 'programadas' | 'atendidas' | 'canceladas' | 'alta';
+}) {
   if (tipo === 'hoy') {
     return (
       <svg className="h-6 w-6 text-green-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -174,17 +203,17 @@ function StatIcon({ tipo }: { tipo: 'hoy' | 'confirmadas' | 'pendientes' | 'canc
       </svg>
     );
   }
-  if (tipo === 'confirmadas') {
-    return (
-      <svg className="h-6 w-6 text-emerald-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-      </svg>
-    );
-  }
-  if (tipo === 'pendientes') {
+  if (tipo === 'programadas') {
     return (
       <svg className="h-6 w-6 text-yellow-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+      </svg>
+    );
+  }
+  if (tipo === 'alta') {
+    return (
+      <svg className="h-6 w-6 text-red-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01M4.93 4.93l14.14 14.14M12 3a9 9 0 109 9" />
       </svg>
     );
   }
@@ -209,8 +238,8 @@ export default function CitasPage() {
   const addCita = useCitasStore((s) => s.addCita);
   const updateCita = useCitasStore((s) => s.updateCita);
   const historias = useHistoriasStore((s) => s.historias);
-  const [filtroEstado, setFiltroEstado] = useState<string>('Todos');
-  const [filtroPrioridad, setFiltroPrioridad] = useState<'Todas' | CitaPrioridad>('Todas');
+  const [filtroUrgencia, setFiltroUrgencia] = useState<string>('Todos');
+  const [filtroSituacion, setFiltroSituacion] = useState<string>('Todas');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [editando, setEditando] = useState<{ fechaIso: string; hora: string } | null>(null);
 
@@ -219,7 +248,6 @@ export default function CitasPage() {
   const [dniPendienteHistoria, setDniPendienteHistoria] = useState('');
   const [mostrarConfirmacion, setMostrarConfirmacion] = useState(false);
   const [guardandoCita, setGuardandoCita] = useState(false);
-  const [confirmandoCitaId, setConfirmandoCitaId] = useState<number | null>(null);
   const [errorConfirmacionCita, setErrorConfirmacionCita] = useState('');
   const [mostrarCancelarCita, setMostrarCancelarCita] = useState(false);
   const [motivoCancelacion, setMotivoCancelacion] = useState('');
@@ -255,7 +283,7 @@ export default function CitasPage() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/medico', { method: 'GET', cache: 'no-store' });
+        const res = await fetchApi('/api/medico', { method: 'GET' });
         if (!res.ok || cancelled) return;
         const body = await res.json().catch(() => []);
         if (!cancelled) {
@@ -311,7 +339,7 @@ export default function CitasPage() {
     const cargar = async () => {
       try {
         const [citaRes, mapaDoc] = await Promise.all([
-          fetch('/api/cita', { method: 'GET', cache: 'no-store' }),
+          fetchApi('/api/cita', { method: 'GET' }),
           fetchMapaTipoDocumentoPorNumero(),
         ]);
 
@@ -319,7 +347,10 @@ export default function CitasPage() {
 
         if (!citaRes.ok) return;
         const body = await citaRes.json().catch(() => []);
-        const parsed = aplicarTipoDocumentoDesdeMapa(parseCitasApi(body), mapaDoc);
+        const parsed = aplicarTipoDocumentoDesdeMapa(parseCitasApi(body), mapaDoc).map((c) => ({
+          ...c,
+          estado: normalizarSituacionCitaUi(c.estado),
+        }));
         if (cancelled) return;
         setCitas(parsed);
       } catch {
@@ -337,23 +368,21 @@ export default function CitasPage() {
     [citas, selectedId]
   );
 
-  const estados = ['Todos', 'Confirmada', 'Pendiente', 'Completada', 'Cancelada'];
-
   const metricas = useMemo(() => {
     const hoyStr = fechaHoyPeruStr();
     return {
       hoy: citas.filter((c) => c.fecha === hoyStr).length,
-      confirmadas: citas.filter((c) => c.estado === 'Confirmada').length,
-      pendientes: citas.filter((c) => c.estado === 'Pendiente').length,
+      programadas: citas.filter((c) => c.estado === 'Programada').length,
+      atendidas: citas.filter((c) => c.estado === 'Atendida').length,
       canceladas: citas.filter((c) => c.estado === 'Cancelada').length,
-      completadas: citas.filter((c) => c.estado === 'Completada').length,
+      alta: citas.filter((c) => c.prioridad === 'emergencia').length,
     };
   }, [citas]);
 
-  /** Cola de atención: todas las citas pendientes, sin depender de los filtros de la tabla. */
+  /** Cola de atención: citas programadas, sin depender de los filtros de la tabla. */
   const colaPendientes = useMemo(() => {
-    const pendientes = citas.filter((c) => c.estado === 'Pendiente');
-    return ordenarColaPendientes(pendientes);
+    const programadas = citas.filter((c) => c.estado === 'Programada');
+    return ordenarColaPendientes(programadas);
   }, [citas]);
 
   const numeroColaById = useMemo(() => {
@@ -365,7 +394,7 @@ export default function CitasPage() {
   const top5Proximas = useMemo(() => {
     const hoy = parseFechaDDMMYYYY(fechaHoyPeruStr());
     const idsEnCola = new Set(colaPendientes.map((c) => c.id));
-    const mostrarColaEnTabla = filtroEstado === 'Todos' || filtroEstado === 'Pendiente';
+    const mostrarColaEnTabla = filtroSituacion === 'Todas' || filtroSituacion === 'Programada';
 
     const futurasOhoy = citas.filter((c) => {
       if (idsEnCola.has(c.id)) return false;
@@ -374,14 +403,14 @@ export default function CitasPage() {
       if (!hoy) return true;
       return f.getTime() >= hoy.getTime();
     });
-    let base =
-      filtroEstado === 'Todos' ? futurasOhoy : futurasOhoy.filter((c) => c.estado === filtroEstado);
-    if (filtroPrioridad !== 'Todas') {
-      base = base.filter((c) => c.prioridad === filtroPrioridad);
+    let base = futurasOhoy.filter((c) => citaCoincideFiltroSituacion(c, filtroSituacion));
+    if (filtroUrgencia !== 'Todos') {
+      const p = URGENCIA_A_PRIORIDAD[filtroUrgencia];
+      if (p) base = base.filter((c) => c.prioridad === p);
     }
     const prefijo = mostrarColaEnTabla ? colaPendientes : [];
     return [...prefijo, ...ordenarColaPendientes(base)].slice(0, 25);
-  }, [citas, colaPendientes, filtroEstado, filtroPrioridad]);
+  }, [citas, colaPendientes, filtroSituacion, filtroUrgencia]);
 
   const proximasDelPaciente = useMemo(() => {
     if (!selectedCita) return [];
@@ -484,7 +513,7 @@ export default function CitasPage() {
         });
         if (!registrado) {
           setErrorNuevaCita(
-            'No encontramos este documento en el sistema. Regístrelo en Pacientes o Historias Clínicas antes de agendar.'
+            'No encontramos este documento en el sistema. Regístrelo en Niños y adolescentes o Expedientes antes de agendar.'
           );
           setDniPendienteHistoria(dni);
           setMostrarConfirmacion(false);
@@ -537,7 +566,7 @@ export default function CitasPage() {
         setMostrarConfirmacion(false);
         return;
       }
-      const res = await fetch('/api/cita', {
+      const res = await fetchApi('/api/cita', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -557,10 +586,12 @@ export default function CitasPage() {
         parseCitasApi(createdBody),
         mapaActualizado
       )[0];
-      const listRes = await fetch('/api/cita', { method: 'GET', cache: 'no-store' });
+      const listRes = await fetchApi('/api/cita', { method: 'GET' });
       if (listRes.ok) {
         const listBody = await listRes.json().catch(() => []);
-        let parsed = aplicarTipoDocumentoDesdeMapa(parseCitasApi(listBody), mapaActualizado);
+        let parsed = aplicarTipoDocumentoDesdeMapa(parseCitasApi(listBody), mapaActualizado).map(
+          (c) => ({ ...c, estado: normalizarSituacionCitaUi(c.estado) })
+        );
         if (creadaDesdePost) {
           const yaEsta = parsed.some(
             (c) =>
@@ -568,12 +599,12 @@ export default function CitasPage() {
               (c.dni === creadaDesdePost.dni &&
                 c.fecha === creadaDesdePost.fecha &&
                 c.hora === creadaDesdePost.hora &&
-                c.estado === 'Pendiente')
+                c.estado === 'Programada')
           );
           if (!yaEsta) parsed = [...parsed, creadaDesdePost];
         }
         setCitas(parsed);
-        const enCola = parsed.filter((c) => c.estado === 'Pendiente');
+        const enCola = parsed.filter((c) => c.estado === 'Programada');
         const seleccion =
           creadaDesdePost ??
           enCola.find(
@@ -601,7 +632,7 @@ export default function CitasPage() {
           especialidadId: payload.especialidad_id,
           fecha: deIsoDate(nuevaCita.fechaIso),
           hora: nuevaCita.hora,
-          estado: 'Pendiente',
+          estado: 'Programada',
           prioridad: prioridadDesdeBackend(payload.prioridad),
           terapeuta: nuevaCita.terapeuta,
           notas: nuevaCita.notas,
@@ -659,24 +690,6 @@ export default function CitasPage() {
     router.push(`/dashboard/historias-clinicas/nueva?${params.toString()}`);
   };
 
-  /**
-   * Inicia seguimiento sin marcar la cita como atendida/completada en BD.
-   * La cita pasa a Completada solo tras guardar la consulta en Historias Clínicas.
-   */
-  const aceptarCitaYAbrirSeguimiento = async (cita: Cita) => {
-    if (confirmandoCitaId === cita.id) return;
-    setErrorConfirmacionCita('');
-    setConfirmandoCitaId(cita.id);
-    try {
-      if (cita.estado === 'Pendiente') {
-        updateCita(cita.id, { estado: 'Confirmada' });
-      }
-      irASeguimientoClinico(cita);
-    } finally {
-      setConfirmandoCitaId(null);
-    }
-  };
-
   const abrirModalCancelar = () => {
     setMotivoCancelacion('');
     setErrorCancelacion('');
@@ -725,16 +738,15 @@ export default function CitasPage() {
     }
   };
 
-  const puedeCancelarCita =
-    selectedCita != null &&
-    (selectedCita.estado === 'Pendiente' || selectedCita.estado === 'Confirmada');
+  const puedeCancelarCita = selectedCita != null && selectedCita.estado === 'Programada';
+  const puedeAbrirSeguimiento = selectedCita != null && selectedCita.estado === 'Programada';
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-800">Gestión de Citas</h1>
+          <h1 className="text-2xl font-bold text-gray-800">Gestión de citas</h1>
           <p className="text-sm text-gray-500 mt-1">
             Vista resumen: las <strong>5 citas más próximas</strong> aparecen abajo. Selecciona una para ver el detalle y reprogramarla.
           </p>
@@ -770,7 +782,7 @@ export default function CitasPage() {
                     href={`/dashboard/historias-clinicas/nueva?dni=${encodeURIComponent(dniPendienteHistoria)}`}
                     className="font-semibold text-red-700 underline hover:text-red-900"
                   >
-                    Ir a Historias Clínicas para registrar DNI {dniPendienteHistoria}
+                    Ir a Expedientes terapéuticos para registrar DNI {dniPendienteHistoria}
                   </Link>
                 </div>
               )}
@@ -839,7 +851,7 @@ export default function CitasPage() {
               />
             </div>
             <label className="block space-y-1 md:col-span-2">
-              <span className="text-xs font-semibold text-gray-600">Doctor disponible *</span>
+              <span className="text-xs font-semibold text-gray-600">Terapeuta disponible *</span>
               {!nuevaCita.especialidadId ? (
                 <p className="text-xs text-gray-500 py-2">Primero elige una especialidad.</p>
               ) : medicosDisponibles.length > 0 ? (
@@ -877,11 +889,10 @@ export default function CitasPage() {
             </label>
             <label className="block space-y-1">
               <span className="text-xs font-semibold text-gray-600">Fecha *</span>
-              <input
-                type="date"
+              <FechaInput
                 value={nuevaCita.fechaIso}
-                onChange={(e) => setNuevaCita({ ...nuevaCita, fechaIso: e.target.value })}
-                onInput={() => {
+                onChange={(fechaIso) => {
+                  setNuevaCita({ ...nuevaCita, fechaIso });
                   setErrorNuevaCita('');
                   setDniPendienteHistoria('');
                 }}
@@ -902,7 +913,7 @@ export default function CitasPage() {
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-xs font-semibold text-gray-600">Prioridad de atención *</span>
+              <span className="text-xs font-semibold text-gray-600">Estado (Alta / Media / Baja) *</span>
               <select
                 value={nuevaCita.prioridad}
                 onChange={(e) =>
@@ -983,15 +994,15 @@ export default function CitasPage() {
                 <p className="col-span-2 text-gray-800">
                   {especialidadSeleccionada?.nombre ?? '—'}
                 </p>
-                <p className="text-xs text-gray-500">Doctor</p>
+                <p className="text-xs text-gray-500">Terapeuta</p>
                 <p className="col-span-2 text-gray-800">{nuevaCita.terapeuta}</p>
                 <p className="text-xs text-gray-500">Fecha</p>
                 <p className="col-span-2 text-gray-800">{deIsoDate(nuevaCita.fechaIso) || nuevaCita.fechaIso}</p>
                 <p className="text-xs text-gray-500">Hora</p>
                 <p className="col-span-2 text-gray-800">{nuevaCita.hora}</p>
-                <p className="text-xs text-gray-500">Prioridad</p>
+                <p className="text-xs text-gray-500">Estado</p>
                 <p className="col-span-2">
-                  <PrioridadBadge prioridad={nuevaCita.prioridad} />
+                  <UrgenciaBadge prioridad={nuevaCita.prioridad} />
                 </p>
                 {nuevaCita.notas.trim() && (
                   <>
@@ -1027,10 +1038,10 @@ export default function CitasPage() {
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         {[
           { label: 'Citas hoy', value: String(metricas.hoy), tipo: 'hoy' as const, bg: 'from-green-50 to-green-100/50', textColor: 'text-green-700' },
-          { label: 'Confirmadas', value: String(metricas.confirmadas), tipo: 'confirmadas' as const, bg: 'from-emerald-50 to-emerald-100/50', textColor: 'text-emerald-700' },
-          { label: 'Pendientes', value: String(metricas.pendientes), tipo: 'pendientes' as const, bg: 'from-yellow-50 to-yellow-100/50', textColor: 'text-yellow-700' },
+          { label: 'Programadas', value: String(metricas.programadas), tipo: 'programadas' as const, bg: 'from-yellow-50 to-yellow-100/50', textColor: 'text-yellow-700' },
+          { label: 'Atendidas', value: String(metricas.atendidas), tipo: 'atendidas' as const, bg: 'from-blue-50 to-blue-100/50', textColor: 'text-blue-700' },
           { label: 'Canceladas', value: String(metricas.canceladas), tipo: 'canceladas' as const, bg: 'from-red-50 to-red-100/50', textColor: 'text-red-700' },
-          { label: 'Completadas', value: String(metricas.completadas), tipo: 'completadas' as const, bg: 'from-blue-50 to-blue-100/50', textColor: 'text-blue-700' },
+          { label: 'Urgencia alta', value: String(metricas.alta), tipo: 'alta' as const, bg: 'from-red-50 to-red-100/40', textColor: 'text-red-700' },
         ].map((stat, i) => (
           <div key={i} className={`bg-gradient-to-br ${stat.bg} border border-gray-100 rounded-2xl p-4 shadow-sm`}>
             <div className="flex items-center justify-between">
@@ -1050,7 +1061,7 @@ export default function CitasPage() {
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
-            <h3 className="font-semibold text-gray-700 text-sm">Sistema de colas (Pendientes)</h3>
+            <h3 className="font-semibold text-gray-700 text-sm">Sistema de colas (Programadas)</h3>
             <p className="text-xs text-gray-400 mt-1">
               Orden: emergencia → urgencia → normal, luego fecha y hora.
             </p>
@@ -1069,7 +1080,7 @@ export default function CitasPage() {
             >
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs text-gray-400">Turno #{i + 1}</p>
-                <PrioridadBadge prioridad={c.prioridad ?? 'normal'} />
+                <UrgenciaBadge prioridad={c.prioridad ?? 'normal'} />
               </div>
               <p className="text-sm font-medium text-gray-700 truncate">{c.paciente}</p>
               <p className="text-xs text-gray-500 font-mono">{c.tipoDocumento || 'DNI'}: {c.dni}</p>
@@ -1079,7 +1090,7 @@ export default function CitasPage() {
             </button>
           ))}
           {colaPendientes.length === 0 && (
-            <p className="text-sm text-gray-400 md:col-span-3">No hay citas pendientes en cola.</p>
+            <p className="text-sm text-gray-400 md:col-span-3">No hay citas programadas en cola.</p>
           )}
         </div>
       </div>
@@ -1088,13 +1099,13 @@ export default function CitasPage() {
       <div className="flex flex-col gap-3">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider mr-1">Estado</span>
-          {estados.map((e) => (
+          {URGENCIAS_FILTRO.map((e) => (
             <button
               key={e}
               type="button"
-              onClick={() => setFiltroEstado(e)}
+              onClick={() => setFiltroUrgencia(e)}
               className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
-                filtroEstado === e
+                filtroUrgencia === e
                   ? 'bg-green-600 text-white shadow-md'
                   : 'bg-white text-gray-600 border border-gray-200 hover:border-green-300 hover:text-green-700'
               }`}
@@ -1105,18 +1116,18 @@ export default function CitasPage() {
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider mr-1">Prioridad</span>
-          {(['Todas', ...PRIORIDADES_CITA] as const).map((p) => (
+          {SITUACIONES_FILTRO.map((p) => (
             <button
               key={p}
               type="button"
-              onClick={() => setFiltroPrioridad(p)}
+              onClick={() => setFiltroSituacion(p)}
               className={`px-4 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
-                filtroPrioridad === p
+                filtroSituacion === p
                   ? 'bg-slate-800 text-white shadow-md'
                   : 'bg-white text-gray-600 border border-gray-200 hover:border-slate-400'
               }`}
             >
-              {p === 'Todas' ? 'Todas' : ETIQUETA_PRIORIDAD[p]}
+              {p}
             </button>
           ))}
         </div>
@@ -1132,11 +1143,11 @@ export default function CitasPage() {
               <thead className="bg-gray-50/80">
                 <tr className="text-gray-500 text-xs uppercase tracking-wider">
                   <th className="p-4 text-left font-medium">Paciente</th>
-                  <th className="p-4 text-left font-medium">Prioridad</th>
+                  <th className="p-4 text-left font-medium">Estado</th>
                   <th className="p-4 text-left font-medium">Especialidad</th>
                   <th className="p-4 text-left font-medium">Fecha</th>
                   <th className="p-4 text-left font-medium">Hora</th>
-                  <th className="p-4 text-left font-medium">Estado</th>
+                  <th className="p-4 text-left font-medium">Prioridad</th>
                   <th className="p-4 text-left font-medium">Cola</th>
                   <th className="p-4 text-left font-medium">Acción</th>
                 </tr>
@@ -1183,15 +1194,13 @@ export default function CitasPage() {
                           </div>
                         </td>
                         <td className="p-4">
-                          <PrioridadBadge prioridad={cita.prioridad ?? 'normal'} />
+                          <UrgenciaBadge prioridad={cita.prioridad ?? 'normal'} />
                         </td>
                         <td className="p-4 text-gray-600 text-xs">{etiquetaAreaEspecialidad(cita)}</td>
                         <td className="p-4 text-gray-600">{cita.fecha}</td>
                         <td className="p-4 text-gray-600 font-medium">{cita.hora}</td>
                         <td className="p-4">
-                          <span className={`px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[cita.estado]}`}>
-                            {cita.estado}
-                          </span>
+                          <SituacionBadge situacion={cita.estado} />
                         </td>
                         <td className="p-4 text-gray-700 text-xs font-semibold">
                           {turno ? `#${turno}` : '—'}
@@ -1225,14 +1234,12 @@ export default function CitasPage() {
                 <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
                   <h3 className="font-semibold text-gray-700">Detalle de cita</h3>
                   <div className="flex items-center gap-2">
-                    <PrioridadBadge prioridad={selectedCita.prioridad ?? 'normal'} />
-                    <span className={`px-3 py-1 rounded-full text-xs font-medium ${estadoStyles[selectedCita.estado]}`}>
-                      {selectedCita.estado}
-                    </span>
+                    <UrgenciaBadge prioridad={selectedCita.prioridad ?? 'normal'} />
+                    <SituacionBadge situacion={selectedCita.estado} />
                   </div>
                 </div>
 
-                {selectedCita.estado === 'Pendiente' && (
+                {selectedCita.estado === 'Programada' && (
                   <div className="mb-4 rounded-xl border border-yellow-200 bg-yellow-50 px-3 py-2 text-sm text-yellow-800 font-semibold">
                     Turno en cola: #{numeroColaById.get(selectedCita.id) ?? '—'} · {tiempoEsperaCola(selectedCita)}
                   </div>
@@ -1264,12 +1271,16 @@ export default function CitasPage() {
                     <p className="text-sm font-medium text-gray-700">{etiquetaAreaEspecialidad(selectedCita)}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-gray-400 mb-1">Doctor/Especialista</p>
+                    <p className="text-xs text-gray-400 mb-1">Terapeuta</p>
                     <p className="text-sm font-medium text-gray-700">{selectedCita.terapeuta}</p>
                   </div>
                   <div>
+                    <p className="text-xs text-gray-400 mb-1">Estado</p>
+                    <UrgenciaBadge prioridad={selectedCita.prioridad ?? 'normal'} />
+                  </div>
+                  <div>
                     <p className="text-xs text-gray-400 mb-1">Prioridad</p>
-                    <PrioridadBadge prioridad={selectedCita.prioridad ?? 'normal'} />
+                    <SituacionBadge situacion={selectedCita.estado} />
                   </div>
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Notas</p>
@@ -1290,21 +1301,7 @@ export default function CitasPage() {
                         {errorConfirmacionCita}
                       </div>
                     )}
-                    {selectedCita.estado === 'Pendiente' ? (
-                      <button
-                        type="button"
-                        onClick={() => void aceptarCitaYAbrirSeguimiento(selectedCita)}
-                        disabled={confirmandoCitaId === selectedCita.id}
-                        className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-semibold hover:bg-emerald-700 transition-colors disabled:opacity-50"
-                      >
-                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                        </svg>
-                        {confirmandoCitaId === selectedCita.id
-                          ? 'Aceptando y abriendo seguimiento…'
-                          : 'Aceptar cita y abrir seguimiento'}
-                      </button>
-                    ) : (
+                    {puedeAbrirSeguimiento && (
                       <button
                         type="button"
                         onClick={() => irASeguimientoClinico(selectedCita)}
@@ -1343,10 +1340,9 @@ export default function CitasPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] text-gray-500 mb-1">Nueva fecha</label>
-                        <input
-                          type="date"
+                        <FechaInput
                           value={editando.fechaIso}
-                          onChange={(e) => setEditando({ ...editando, fechaIso: e.target.value })}
+                          onChange={(fechaIso) => setEditando({ ...editando, fechaIso })}
                           className="w-full text-sm rounded-lg border-gray-200 px-3 py-2"
                         />
                       </div>
@@ -1436,12 +1432,8 @@ export default function CitasPage() {
                             </p>
                           </div>
                           <div className="flex flex-col items-end gap-1 shrink-0">
-                            <PrioridadBadge prioridad={item.prioridad ?? 'normal'} />
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${estadoStyles[item.estado]}`}
-                            >
-                              {item.estado}
-                            </span>
+                            <UrgenciaBadge prioridad={item.prioridad ?? 'normal'} />
+                            <SituacionBadge situacion={item.estado} />
                           </div>
                         </div>
                       );

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
+import { fetchBackend } from '@/lib/backendProxy';
 import { getBackendMedicoBase } from '@/lib/backendOrigin';
 import {
   correoValidoParaMedico,
@@ -28,6 +30,7 @@ function medicoTargets(): string[] {
 
 async function proxyMedico(
   method: 'GET' | 'POST',
+  req?: Request,
   body?: unknown
 ): Promise<{ status: number; body: unknown }> {
   const targets = medicoTargets();
@@ -36,12 +39,11 @@ async function proxyMedico(
 
   for (const target of targets) {
     try {
-      const backendResponse = await fetch(target, {
+      const backendResponse = await fetchBackend(target, {
         method,
+        req,
         headers: method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
         body: method === 'POST' ? JSON.stringify(body) : undefined,
-        cache: 'no-store',
-        signal: AbortSignal.timeout(14_000),
       });
 
       const contentType = backendResponse.headers.get('content-type') || '';
@@ -59,9 +61,7 @@ async function proxyMedico(
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de médicos',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }
@@ -100,8 +100,8 @@ async function asegurarEspecialidadesEnMedico(
   return { ok: true, status: lastStatus, body: lastBody };
 }
 
-export async function GET() {
-  const { status, body } = await proxyMedico('GET');
+export async function GET(req: Request) {
+  const { status, body } = await proxyMedico('GET', req);
   const conRelacion = await enriquecerMedicosConEspecialidadDesdeNest(body);
   const enriched = await enriquecerMedicosConEspecialidad(conRelacion);
   return NextResponse.json(enriched, { status });
@@ -161,7 +161,7 @@ export async function POST(req: Request) {
         })
       : body;
 
-  const { status, body: responseBody } = await proxyMedico('POST', nestBody);
+  const { status, body: responseBody } = await proxyMedico('POST', req, nestBody);
 
   if ((status === 201 || status === 200) && responseBody && typeof responseBody === 'object') {
     const created = responseBody as Record<string, unknown>;

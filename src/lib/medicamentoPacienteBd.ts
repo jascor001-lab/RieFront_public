@@ -8,8 +8,12 @@ export type MedicamentoPacienteItem = {
   /** ID del catálogo Nest (`medicamento_id`). */
   catalogoId: string;
   nombre: string;
+  consultaId?: string;
   dosis?: string;
   frecuencia?: string;
+  via?: string;
+  fechaInicio?: string;
+  fechaFin?: string;
   observaciones?: string;
 };
 

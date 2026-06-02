@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type TipoDocumentoItem,
   parseTiposDocumentoApi,
   asegurarPacienteRegistradoEnBackend,
-  buildAdmisionPostPayload,
   consultarPacientePorDocumento,
+  extraerMensajeErrorJson,
+  postAdmisionAlBackend,
   datosAdmisionParaFormulario,
   extraerFilaAdmisionDeRespuesta,
   idPacienteParaPostAdmision,
@@ -16,7 +17,9 @@ import {
   calcularEdadDesdeFechaNacimiento,
   consultarAdmisionPaciente,
 } from '@/lib/tipoDocumento';
-import { obtenerFechaPeruHoy } from '@/lib/fechaPeru';
+import { normalizarFechaIso, obtenerFechaPeruHoy } from '@/lib/fechaPeru';
+import { guardarContactoApoderado, obtenerApoderadoPorDocumento } from '@/lib/contactoApi';
+import type { ApoderadoContactoMeta } from '@/components/ui/ApoderadoCombobox';
 
 export type PacienteAdmisionFormState = {
   nombrePaciente: string;
@@ -34,6 +37,9 @@ export type PacienteAdmisionFormState = {
   direccion: string;
   direccionLat: string;
   direccionLng: string;
+  apoderadoNombre: string;
+  apoderadoParentesco: string;
+  celularEmergencia: string;
 };
 
 export type PacienteAdmisionCompletado = PacienteAdmisionFormState & {
@@ -63,6 +69,9 @@ const formInicial = (): PacienteAdmisionFormState => ({
   direccion: '',
   direccionLat: '',
   direccionLng: '',
+  apoderadoNombre: '',
+  apoderadoParentesco: '',
+  celularEmergencia: '',
 });
 
 function getErrorMessage(err: unknown, fallback: string): string {
@@ -87,6 +96,7 @@ export function usePacienteValidacionAdmision() {
     fila: Record<string, unknown> | null;
     desdePacienteApi: boolean;
   }>({ fila: null, desdePacienteApi: false });
+  const apoderadoContactoRef = useRef<ApoderadoContactoMeta>({});
 
   const resetFormulario = useCallback(() => {
     setFormData(formInicial());
@@ -171,6 +181,22 @@ export function usePacienteValidacionAdmision() {
   const continuarFlujoPacienteEncontrado = useCallback(
     async (data: Record<string, unknown>, dniNormalizado: string) => {
       aplicarAdmisionAlFormulario(data, dniNormalizado);
+      const apoderado = await obtenerApoderadoPorDocumento(dniNormalizado);
+      if (apoderado) {
+        setFormData((prev) => ({
+          ...prev,
+          apoderadoNombre: prev.apoderadoNombre.trim() || apoderado.nombre,
+          apoderadoParentesco:
+            prev.apoderadoParentesco.trim() || apoderado.vinculo || apoderado.parentesco || '',
+          celularEmergencia: prev.celularEmergencia.trim() || apoderado.celular || '',
+        }));
+        apoderadoContactoRef.current = {
+          ...apoderadoContactoRef.current,
+          ...(apoderado.contactoId ? { contactoId: apoderado.contactoId } : {}),
+          ...(apoderado.tipoDocumentoId ? { tipoDocumentoId: apoderado.tipoDocumentoId } : {}),
+          ...(apoderado.nroDoc ? { nroDoc: apoderado.nroDoc } : {}),
+        };
+      }
 
       const tipoIdBd = Number(data.tipo_documento_id ?? data.tipoDocumentoId);
       const tipoRow = tiposDocumento.find((t) => t.id === tipoIdBd);
@@ -204,13 +230,18 @@ export function usePacienteValidacionAdmision() {
       }));
       return;
     }
-    if (name === 'fechaNacimiento') {
-      const edadCalc = value ? String(calcularEdadDesdeFechaNacimiento(value)) : '';
-      setFormData((prev) => ({
-        ...prev,
-        fechaNacimiento: value,
-        edad: edadCalc,
-      }));
+    if (name === 'fechaNacimiento' || name === 'fechaAdmision') {
+      const iso = normalizarFechaIso(value);
+      if (name === 'fechaNacimiento') {
+        const edadCalc = iso ? String(calcularEdadDesdeFechaNacimiento(iso)) : '';
+        setFormData((prev) => ({
+          ...prev,
+          fechaNacimiento: iso,
+          edad: edadCalc,
+        }));
+        return;
+      }
+      setFormData((prev) => ({ ...prev, fechaAdmision: iso }));
       return;
     }
     setFormData((prev) => ({ ...prev, [name]: value }));
@@ -273,28 +304,19 @@ export function usePacienteValidacionAdmision() {
     }
 
     const fechaAdmisionFinal = formData.fechaAdmision || obtenerFechaPeruHoy();
-    const payload = buildAdmisionPostPayload(idPaciente, fechaAdmisionFinal);
-    const res = await fetch('/api/admision', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    const postAdm = await postAdmisionAlBackend(idPaciente, fechaAdmisionFinal);
 
-    const resBody = await res.json().catch(() => ({}));
-
-    if (!res.ok && res.status !== 409) {
-      const serverMsg =
-        typeof (resBody as { message?: unknown })?.message === 'string'
-          ? (resBody as { message: string }).message
-          : '';
-      if (res.status >= 500) {
+    if (!postAdm.ok) {
+      const serverMsg = extraerMensajeErrorJson(postAdm.json);
+      if (postAdm.status >= 500) {
         return { pacienteRegistrado: true, admisionRegistrada: false, idPaciente };
       }
       throw new Error(
-        serverMsg.trim() || `No se pudo guardar la admisión en BD (código ${res.status}).`
+        (serverMsg ?? '').trim() || `No se pudo guardar la admisión en BD (código ${postAdm.status}).`
       );
     }
 
+    const resBody = postAdm.json;
     const codigoDoc = formData.tipoDocumento.trim().toUpperCase() || 'DNI';
     const numeroNorm = esCodigoDni(codigoDoc) ? dniTrim.replace(/\D/g, '') : dniTrim;
     let fila = extraerFilaAdmisionDeRespuesta(resBody);
@@ -362,6 +384,9 @@ export function usePacienteValidacionAdmision() {
           direccion: '',
           direccionLat: '',
           direccionLng: '',
+          apoderadoNombre: '',
+          apoderadoParentesco: '',
+          celularEmergencia: '',
         }));
         setIsAdmisionBloqueada(false);
         setResumenValidacion('nuevo');
@@ -377,7 +402,7 @@ export function usePacienteValidacionAdmision() {
       await continuarFlujoPacienteEncontrado(consulta.data, dniNormalizado);
     } catch {
       setValidacionError(
-        'No se pudo conectar con el servidor. Comprueba que Next esté en marcha y que el backend responda.'
+        'No hay conexión con la base de datos en este momento. Intente nuevamente.'
       );
       setIsAdmisionBloqueada(false);
       setMetaPacienteAdmision({ fila: null, desdePacienteApi: false });
@@ -386,12 +411,46 @@ export function usePacienteValidacionAdmision() {
     }
   };
 
+  const guardarApoderadoSiCompleto = async (): Promise<string | null> => {
+    const nombre = formData.apoderadoNombre.trim();
+    const vinculo = formData.apoderadoParentesco.trim();
+    const celular = formData.celularEmergencia.trim();
+    if (!nombre || !vinculo) {
+      return 'Indique el nombre y parentesco del apoderado.';
+    }
+    if (!celular.replace(/\D/g, '') || celular.replace(/\D/g, '').length < 9) {
+      return 'Indique un celular de emergencia válido (mín. 9 dígitos).';
+    }
+    const contacto = await guardarContactoApoderado({
+      nombreCompleto: nombre,
+      vinculo,
+      celularEmergencia: celular,
+      tipoDocumentoId:
+        apoderadoContactoRef.current.tipoDocumentoId ?? formData.tipoDocumentoId,
+      nroDoc: apoderadoContactoRef.current.nroDoc ?? formData.dni,
+      contactoId: apoderadoContactoRef.current.contactoId,
+    });
+    if (!contacto.ok && contacto.message) return contacto.message;
+    if (contacto.contactoId) {
+      apoderadoContactoRef.current = {
+        ...apoderadoContactoRef.current,
+        contactoId: contacto.contactoId,
+      };
+    }
+    return null;
+  };
+
   const finalizarAdmision = async (): Promise<PacienteAdmisionCompletado | null> => {
     if (!formData.dni.trim()) {
       setSaveError('Valida el documento antes de continuar.');
       return null;
     }
     if (isAdmisionBloqueada && resumenValidacion === 'encontrado') {
+      const errApo = await guardarApoderadoSiCompleto();
+      if (errApo) {
+        setSaveError(errApo);
+        return null;
+      }
       return {
         ...formData,
         resumenValidacion: 'encontrado',
@@ -410,6 +469,11 @@ export function usePacienteValidacionAdmision() {
         setSaveError(
           'El paciente ya está registrado, pero falló la admisión. Revise el servidor e intente de nuevo.'
         );
+        return null;
+      }
+      const errApo = await guardarApoderadoSiCompleto();
+      if (errApo) {
+        setSaveError(errApo);
         return null;
       }
       return {
@@ -448,5 +512,11 @@ export function usePacienteValidacionAdmision() {
     handleValidar,
     finalizarAdmision,
     resetFormulario,
+    setApoderadoContactoMeta: (meta: ApoderadoContactoMeta) => {
+      apoderadoContactoRef.current = meta;
+    },
+    patchApoderado: (patch: Partial<Pick<PacienteAdmisionFormState, 'apoderadoNombre' | 'apoderadoParentesco' | 'celularEmergencia'>>) => {
+      setFormData((prev) => ({ ...prev, ...patch }));
+    },
   };
 }

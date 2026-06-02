@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendMedicamentoBase } from '@/lib/backendOrigin';
 
 function targetPaciente(): string {
@@ -31,13 +32,9 @@ export async function POST(req: Request) {
 
   const pid = String(record.paciente_id ?? '').trim();
   const base = targetPaciente();
+  const enc = pid ? encodeURIComponent(pid) : '';
   const targets = pid
-    ? [
-        `${base}/${encodeURIComponent(pid)}`,
-        `${base}/${encodeURIComponent(pid)}/`,
-        base,
-        `${base}/`,
-      ]
+    ? [base, `${base}/`, `${base}/${enc}`, `${base}/${enc}/`]
     : [base, `${base}/`];
   let lastStatus = 502;
   let lastBody: unknown = { message: 'No se pudo registrar el medicamento del paciente' };
@@ -65,9 +62,7 @@ export async function POST(req: Request) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo registrar el medicamento del paciente',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

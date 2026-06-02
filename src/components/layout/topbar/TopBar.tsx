@@ -3,13 +3,19 @@
 
 import { usePathname } from 'next/navigation';
 import { useAuthStore } from '@/store/useAuthStore';
+import { SidebarToggleButton } from '@/components/layout/sidebar/SidebarToggleButton';
+import { NAV } from '@/lib/terminologiaMoliRie';
 
 const titleMap: Record<string, string> = {
-  '/dashboard': 'Dashboard',
-  '/dashboard/citas': 'Citas',
-  '/dashboard/pacientes': 'Pacientes',
-  '/dashboard/historias-clinicas': 'Historias Clínicas',
-  '/dashboard/reportes': 'Reportes',
+  '/dashboard': NAV.dashboard,
+  '/dashboard/citas': NAV.citas,
+  '/dashboard/pacientes': NAV.pacientes,
+  '/dashboard/medicos': NAV.profesionales,
+  '/dashboard/historias-clinicas': NAV.expedientes,
+  '/dashboard/evoluciones-terapeuticas': NAV.evolucionesTerapeuticas,
+  '/dashboard/informes-consentimientos': 'Informes',
+  '/dashboard/reportes': NAV.reportes,
+  '/dashboard/terapias-especialidades': NAV.terapiasEspecialidades,
 };
 
 const stroke = {
@@ -34,6 +40,7 @@ export const TopBar = () => {
   return (
     <div className="flex h-[4.25rem] shrink-0 items-center justify-between border-b border-gray-100/90 bg-white/95 px-6 shadow-sm backdrop-blur-sm md:px-8">
       <div className="flex min-w-0 items-center gap-3">
+        <SidebarToggleButton variant="inline" />
         <h2 className="truncate text-xl font-extrabold tracking-tight text-gray-900 md:text-2xl">{title}</h2>
       </div>
 

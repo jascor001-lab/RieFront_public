@@ -5,9 +5,11 @@ import Link from 'next/link';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { normalizarCodigoEvolucion, type EvolucionApiItem } from '@/lib/evolucionBd';
 import {
+  listarResultadosPorPaciente,
   listarResultadosSeguimiento,
   resolverUltimaConsultaId,
 } from '@/lib/resultadoApi';
+import { resolverPacienteIdPorDni } from '@/lib/consultaApi';
 import SeguimientoResultadosSection from '@/components/historia-clinica/SeguimientoResultadosSection';
 import { exportarPdfHistoriaClinica } from '@/lib/historiaClinicaPdf';
 import { fetchMapaTipoDocumentoPorNumero } from '@/lib/tipoDocumento';
@@ -44,6 +46,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
   const [panelDirection, setPanelDirection] = useState<TabMotionDirection>('forward');
   const panelSteps: PanelSeguimientoTab[] = ['registro', 'resultado'];
   const [consultaActivaId, setConsultaActivaId] = useState('');
+  const [pacienteIdResuelto, setPacienteIdResuelto] = useState('');
 
   const navigatePanel = (next: PanelSeguimientoTab) => {
     const prev = panelSteps.indexOf(panelSeguimientoTab);
@@ -93,9 +96,16 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
       } else {
         setRegistroSeguimiento({ ...evaluacionSeguimientoVacio(), dni });
       }
-      const cid = await resolverUltimaConsultaId({ dni });
+      const pid =
+        (await resolverPacienteIdPorDni(dni, undefined, historia?.tipoDocumento ?? 'DNI')) ?? '';
+      setPacienteIdResuelto(pid);
+      const cid = await resolverUltimaConsultaId({ pacienteId: pid, dni });
       if (cid) setConsultaActivaId(cid);
-      const lista = await listarResultadosSeguimiento({ consultaId: cid ?? undefined, dni });
+      const lista = pid
+        ? await listarResultadosPorPaciente({ pacienteId: pid, dni })
+        : cid
+          ? await listarResultadosSeguimiento({ consultaId: cid, dni })
+          : [];
       setSeguimientosBd(
         lista.map((r) => ({
           id: r.id,
@@ -441,26 +451,10 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
           <AnimatedTabPanel panelKey="resultado" direction={panelDirection} className="space-y-6">
             <SeguimientoResultadosSection
               consultaId={consultaActivaId}
+              pacienteId={pacienteIdResuelto}
               dni={historia.dni ?? ''}
+              tipoDocumento={historia.tipoDocumento ?? 'DNI'}
               consultaResumen={registroSeguimiento}
-              onGuardado={async () => {
-                setIsModoNuevoSeguimiento(false);
-                setSeguimientoSuccess('Resultado guardado correctamente.');
-                const lista = await listarResultadosSeguimiento({
-                  consultaId: consultaActivaId,
-                  dni: historia.dni ?? '',
-                });
-                setSeguimientosBd(
-                  lista.map((r) => ({
-                    id: r.id,
-                    diagnostico: r.diagnostico,
-                    observaciones: r.indicaciones,
-                    tipo_atencion: r.tipoResultado,
-                    area_procedencia: r.servicioDerivado,
-                    fecha_hora: r.fechaCreacion,
-                  }))
-                );
-              }}
             />
           </AnimatedTabPanel>
           )}

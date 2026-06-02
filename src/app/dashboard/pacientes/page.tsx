@@ -19,6 +19,7 @@ import {
   normalizarFechaNacimientoIso,
   sincronizarTiposDocumentoEnHistorias,
 } from '@/lib/tipoDocumento';
+import { fetchApi } from '@/lib/clientFetch';
 
 type Paciente = {
   id: number;
@@ -201,8 +202,8 @@ export default function PacientesPage() {
   const cargarBackend = useCallback(async () => {
     try {
       const [admRes, pacRes] = await Promise.all([
-        fetch('/api/admision', { method: 'GET', cache: 'no-store' }),
-        fetch('/api/paciente', { method: 'GET', cache: 'no-store' }),
+        fetchApi('/api/admision', { method: 'GET' }),
+        fetchApi('/api/paciente', { method: 'GET' }),
       ]);
 
       if (admRes.ok) {
@@ -387,7 +388,7 @@ export default function PacientesPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Pacientes</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Registre pacientes con validación y admisión; el seguimiento clínico se realiza en Historias Clínicas.
+            Registre niños y adolescentes con validación e ingreso; el seguimiento terapéutico se realiza en Expedientes terapéuticos.
           </p>
         </div>
         <button
@@ -484,7 +485,7 @@ export default function PacientesPage() {
                   <th className="p-4 text-left font-medium">Paciente</th>
                   <th className="p-4 text-left font-medium">Edad</th>
                   <th className="p-4 text-left font-medium">Diagnóstico</th>
-                  <th className="p-4 text-left font-medium">Doctor</th>
+                  <th className="p-4 text-left font-medium">Terapeuta</th>
                   <th className="p-4 text-left font-medium">Estado</th>
                 </tr>
               </thead>
@@ -545,7 +546,7 @@ export default function PacientesPage() {
                     { label: 'Teléfono', value: selectedPaciente.telefono },
                     { label: 'Distrito', value: selectedPaciente.distrito },
                     { label: 'Diagnóstico', value: selectedPaciente.diagnostico },
-                    { label: 'Doctor/Especialista', value: selectedPaciente.terapeuta },
+                    { label: 'Terapeuta', value: selectedPaciente.terapeuta },
                     { label: 'Visitas registradas', value: selectedPaciente.sesiones.toString() },
                   ].map((item, i) => (
                     <div key={i} className="flex justify-between items-center py-1.5 border-b border-gray-50 last:border-0">
@@ -574,7 +575,7 @@ export default function PacientesPage() {
                       <button
                         type="button"
                         disabled
-                        title="Sin historia clínica local asociada"
+                        title="Sin expediente terapéutico asociado"
                         className="flex-1 px-4 py-2 bg-gray-100 text-gray-400 rounded-xl text-sm font-medium cursor-not-allowed"
                       >
                         Editar

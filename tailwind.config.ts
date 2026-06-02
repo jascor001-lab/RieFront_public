@@ -59,6 +59,14 @@ const config: Config = {
           "33%": { transform: "translate(24px, -36px) scale(1.05)" },
           "66%": { transform: "translate(-16px, 16px) scale(0.95)" },
         },
+        "accordion-item-in": {
+          "0%": { opacity: "0", transform: "translateY(10px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
+        "accordion-panel-in": {
+          "0%": { opacity: "0", transform: "translateY(-6px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
+        },
       },
       animation: {
         "tab-in": "tab-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both",
@@ -70,6 +78,11 @@ const config: Config = {
         "nav-pop": "nav-pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both",
         "shimmer-line": "shimmer-line 1.2s ease-in-out infinite",
         blob: "blob 8s ease-in-out infinite",
+        "accordion-item-in": "accordion-item-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both",
+        "accordion-panel-in": "accordion-panel-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both",
+      },
+      transitionTimingFunction: {
+        "out-expo": "cubic-bezier(0.22, 1, 0.36, 1)",
       },
       animationDelay: {
         2000: "2s",

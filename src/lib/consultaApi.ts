@@ -2,14 +2,13 @@ import {
   buildConsultaPostPayload,
   evaluacionSeguimientoVacio,
   extractConsultaPorPacienteId,
+  extractConsultasPorPacienteId,
+  etiquetaConsultaEnLista,
+  type ConsultaPacienteItem,
   mapConsultaDesdeApi,
   validarEvaluacionSeguimientoParaBd,
   type EvaluacionSeguimientoInput,
 } from '@/lib/consultaBd';
-import {
-  registrarAlergiasPendientesEnBd,
-  cargarAlergiasPacienteDesdeBd,
-} from '@/lib/alergiaPacienteApi';
 import {
   condicionActivaPacienteDesdeBd,
   registrarCondicionPacienteSiCambio,
@@ -89,6 +88,19 @@ export async function resolverPacienteIdPorDni(
   return null;
 }
 
+export type { ConsultaPacienteItem };
+export { etiquetaConsultaEnLista };
+
+/** Atenciones (consultas) del paciente, más reciente primero. */
+export async function listarConsultasPaciente(pacienteId: string): Promise<ConsultaPacienteItem[]> {
+  const pid = pacienteId.trim();
+  if (!pid) return [];
+  const res = await fetch(API_CONSULTA, { method: 'GET', cache: 'no-store' });
+  if (!res.ok) return [];
+  const body = await res.json().catch(() => []);
+  return extractConsultasPorPacienteId(body, pid);
+}
+
 export async function cargarEvaluacionPorPacienteId(
   pacienteId: string
 ): Promise<EvaluacionSeguimientoInput | null> {
@@ -106,13 +118,7 @@ export async function cargarEvaluacionPorPacienteId(
       ? (body as Record<string, unknown>)
       : extractConsultaPorPacienteId(body, id);
   if (!item) return null;
-  const evaluacion = mapConsultaDesdeApi(item);
-  try {
-    const alergiasBd = await cargarAlergiasPacienteDesdeBd(id);
-    return { ...evaluacion, alergias: alergiasBd.alergias, sinAlergias: alergiasBd.sinAlergias };
-  } catch {
-    return evaluacion;
-  }
+  return mapConsultaDesdeApi(item);
 }
 
 export async function cargarEvaluacionPorDni(
@@ -128,7 +134,7 @@ export async function cargarEvaluacionPorDni(
 
 export type GuardarEvaluacionResult = { warning?: string; consultaId?: string };
 
-/** Formulario vacío para nueva consulta: alergias y condición del expediente; signos y motivo vacíos. */
+/** Formulario vacío para nueva consulta: condición desde expediente. */
 export async function inicializarFormularioConsultaNueva(
   pacienteId: string,
   dni: string
@@ -140,14 +146,6 @@ export async function inicializarFormularioConsultaNueva(
 
   const pid = pacienteId.trim();
   if (!pid) return base;
-
-  try {
-    const alergiasBd = await cargarAlergiasPacienteDesdeBd(pid);
-    base.alergias = alergiasBd.alergias;
-    base.sinAlergias = alergiasBd.sinAlergias;
-  } catch {
-    /* sin alergias previas */
-  }
 
   try {
     const condicionBd = await condicionActivaPacienteDesdeBd(pid);
@@ -219,13 +217,6 @@ export async function guardarEvaluacionEnBd(
     consultaId || null
   );
   if (avisoCond) avisos.push(avisoCond);
-
-  const avisoAlergias = await registrarAlergiasPendientesEnBd(
-    pacienteId,
-    form.alergias ?? [],
-    !!form.sinAlergias
-  );
-  if (avisoAlergias) avisos.push(avisoAlergias);
 
   if (avisos.length) {
     return {

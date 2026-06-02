@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
+import { fetchBackend, proxyGetJson } from '@/lib/backendProxy';
 import { getBackendOrigin } from '@/lib/backendOrigin';
 import { sanitizeAdmisionPostBody } from '@/lib/tipoDocumento';
 
@@ -12,42 +14,12 @@ function admisionTargets(): string[] {
   ];
 }
 
-export async function GET() {
-  const targets = admisionTargets();
-  let lastStatus = 502;
-  let lastBody: unknown = { message: 'No se pudo conectar con el servicio de admisión' };
-
-  for (const target of targets) {
-    try {
-      const backendResponse = await fetch(target, {
-        method: 'GET',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(14_000),
-      });
-
-      const contentType = backendResponse.headers.get('content-type') || '';
-      const responseBody = contentType.includes('application/json')
-        ? await backendResponse.json()
-        : { message: await backendResponse.text() };
-
-      if (backendResponse.status !== 404 || target === targets[targets.length - 1]) {
-        return NextResponse.json(responseBody, { status: backendResponse.status });
-      }
-
-      lastStatus = backendResponse.status;
-      lastBody = responseBody;
-    } catch (err) {
-      lastStatus = 502;
-      lastBody = {
-        message: 'No se pudo conectar con el servicio de admisión',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
-      };
-    }
-  }
-
-  return NextResponse.json(lastBody, { status: lastStatus });
+export async function GET(req: Request) {
+  return proxyGetJson(
+    req,
+    admisionTargets(),
+    'No se pudo conectar con el servicio de admisión'
+  );
 }
 
 export async function POST(req: Request) {
@@ -69,15 +41,15 @@ export async function POST(req: Request) {
   const targets = admisionTargets();
   let lastStatus = 502;
   let lastBody: unknown = { message: 'No se pudo conectar con el servicio de admisión' };
+  let solo404 = true;
 
   for (const target of targets) {
     try {
-      const backendResponse = await fetch(target, {
+      const backendResponse = await fetchBackend(target, {
         method: 'POST',
+        req,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(sanitized),
-        cache: 'no-store',
-        signal: AbortSignal.timeout(14_000),
       });
 
       const contentType = backendResponse.headers.get('content-type') || '';
@@ -85,21 +57,36 @@ export async function POST(req: Request) {
         ? await backendResponse.json()
         : { message: await backendResponse.text() };
 
-      if (backendResponse.status !== 404 || target === targets[targets.length - 1]) {
+      if (backendResponse.status !== 404) {
+        solo404 = false;
         return NextResponse.json(responseBody, { status: backendResponse.status });
       }
 
       lastStatus = backendResponse.status;
       lastBody = responseBody;
     } catch (err) {
+      solo404 = false;
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de admisión',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
+  }
+
+  /** Sin tabla/ruta admisión en Nest: el alta ya se guardó en POST /api/paciente. */
+  if (solo404 && lastStatus === 404) {
+    const pacienteId = String(sanitized.paciente_id ?? '');
+    const fechaAdm = String(sanitized.fecha_admision ?? '');
+    return NextResponse.json(
+      {
+        paciente_id: pacienteId,
+        fecha_admision: fechaAdm,
+        fecha: fechaAdm,
+        registrado_via: 'paciente',
+      },
+      { status: 201 }
+    );
   }
 
   return NextResponse.json(lastBody, { status: lastStatus });

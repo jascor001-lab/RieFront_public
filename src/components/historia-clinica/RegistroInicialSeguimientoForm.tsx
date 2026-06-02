@@ -1,11 +1,8 @@
 'use client';
 
-import { AlergiasPacienteSection } from '@/components/historia-clinica/AlergiasPacienteSection';
 import { DiagnosticoCie10Combobox } from '@/components/ui/DiagnosticoCie10Combobox';
 import {
   OPCIONES_CONDICION_PACIENTE_EXPEDIENTE,
-  OPCIONES_ESTADO_PACIENTE_CONSULTA,
-  type EstadoPacienteBackend,
   type EvaluacionSeguimientoInput,
 } from '@/lib/consultaBd';
 import { calcularImcDesdePesoTalla, toNumberOrNull } from '@/lib/registroSeguimientoBd';
@@ -27,11 +24,8 @@ import {
 
 type Props = {
   dni: string;
-  pacienteId?: string;
   value: EvaluacionSeguimientoInput;
   onChange: (patch: Partial<EvaluacionSeguimientoInput>) => void;
-  /** Referencia desde la cita; no rellena el campo motivo. */
-  motivoSugeridoCita?: string;
   readOnly?: boolean;
   disabled?: boolean;
 };
@@ -41,10 +35,8 @@ const inputClass =
 
 export default function RegistroInicialSeguimientoForm({
   dni,
-  pacienteId = '',
   value,
   onChange,
-  motivoSugeridoCita = '',
   readOnly = false,
   disabled = false,
 }: Props) {
@@ -100,9 +92,8 @@ export default function RegistroInicialSeguimientoForm({
   return (
     <fieldset disabled={bloqueado} className="space-y-8 disabled:opacity-85">
       <p className="text-sm text-gray-600">
-        Registre la consulta en <strong>POST /consulta</strong> (signos vitales, motivo y estado del
-        paciente en la atención). Las alergias y la condición clínica se guardan en el expediente del
-        paciente.
+        Registre la evaluación en <strong>POST /consulta</strong> (signos vitales, motivo y estado del
+        niño/adolescente en la sesión). La condición del expediente se guarda por separado.
         {dni ? (
           <>
             {' '}
@@ -198,11 +189,6 @@ export default function RegistroInicialSeguimientoForm({
               placeholder="Motivo de la atención, síntomas principales…"
               className={inputClass}
             />
-            {motivoSugeridoCita ? (
-              <p className="mt-2 text-xs text-teal-900 bg-teal-50 border border-teal-100 rounded-lg px-3 py-2">
-                <span className="font-medium">Referencia de la cita:</span> {motivoSugeridoCita}
-              </p>
-            ) : null}
           </div>
           <div>
             <DiagnosticoCie10Combobox
@@ -217,46 +203,13 @@ export default function RegistroInicialSeguimientoForm({
               inputClassName={inputClass}
             />
           </div>
-          <div>
-            <label
-              htmlFor="estado-paciente-consulta"
-              className="block text-sm font-medium text-gray-700 mb-1"
-            >
-              Estado del paciente
-            </label>
-            <select
-              id="estado-paciente-consulta"
-              disabled={bloqueado}
-              value={(value.estadoPaciente as EstadoPacienteBackend) ?? 'TRANQUILO'}
-              onChange={(e) =>
-                onChange({ estadoPaciente: e.target.value as EstadoPacienteBackend })
-              }
-              className={inputClass}
-            >
-              {OPCIONES_ESTADO_PACIENTE_CONSULTA.map((op) => (
-                <option key={op.value} value={op.value}>
-                  {op.label}
-                </option>
-              ))}
-            </select>
-          </div>
         </div>
       </div>
-
-      <AlergiasPacienteSection
-        pacienteId={pacienteId}
-        value={value.alergias ?? []}
-        onChange={(alergias) => onChange({ alergias })}
-        sinAlergias={!!value.sinAlergias}
-        onSinAlergiasChange={(sinAlergias) => onChange({ sinAlergias })}
-        readOnly={readOnly}
-        disabled={disabled}
-      />
 
       <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50/50 p-5">
         <h4 className="text-lg font-semibold text-gray-800">Condición del paciente</h4>
         <p className="text-xs text-gray-600">
-          Estado clínico del expediente (se registra al guardar, aparte del estado en la consulta).
+          Estado clínico del expediente (se registra al guardar).
         </p>
         <div>
           <label

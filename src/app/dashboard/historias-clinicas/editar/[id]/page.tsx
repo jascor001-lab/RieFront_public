@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ChangeEvent } from 'react';
+import { FechaInput } from '@/components/ui/FechaInput';
 import dynamic from 'next/dynamic';
 import { useRouter, useParams } from 'next/navigation';
 import Link from 'next/link';
@@ -318,7 +319,16 @@ export default function EditarHistoriaPage() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Fecha de Nacimiento</label>
-                  <input type="date" max="9999-12-31" name="fechaNacimiento" value={formData.fechaNacimiento} onChange={handleChange} className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50" />
+                  <FechaInput
+                    name="fechaNacimiento"
+                    value={formData.fechaNacimiento}
+                    onChange={(fechaNacimiento) =>
+                      handleChange({
+                        target: { name: 'fechaNacimiento', value: fechaNacimiento },
+                      } as ChangeEvent<HTMLInputElement>)
+                    }
+                    className="w-full text-sm rounded-xl border-gray-200 py-2.5 bg-gray-50/50"
+                  />
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Edad</label>

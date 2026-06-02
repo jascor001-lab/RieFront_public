@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendCatalogoAlergiaBase } from '@/lib/backendOrigin';
 
 function targets(): string[] {
@@ -46,9 +47,7 @@ async function proxyFetch(method: 'GET' | 'POST', body?: unknown) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el catálogo de alergias',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

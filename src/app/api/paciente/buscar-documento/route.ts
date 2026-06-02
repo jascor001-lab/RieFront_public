@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendPacienteBase } from '@/lib/backendOrigin';
 
 /** Proxy a GET /api/paciente/buscar-documento?tipo=&numero= (Nest PacienteController). */
@@ -49,9 +50,7 @@ export async function GET(req: Request) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con buscar-documento',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

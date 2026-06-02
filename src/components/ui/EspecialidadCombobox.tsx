@@ -35,6 +35,9 @@ type ModoId = BaseProps & {
   mode: 'id';
   valueId: string | '';
   onChange: (id: string, nombre: string) => void;
+  /** Permite agregar una especialidad nueva desde el mismo campo. */
+  allowCreate?: boolean;
+  onCreateNew?: (nombre: string) => Promise<{ id: string; nombre: string }>;
 };
 
 export type EspecialidadComboboxProps = ModoNombre | ModoId;
@@ -55,6 +58,7 @@ export function EspecialidadCombobox(props: EspecialidadComboboxProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [creando, setCreando] = useState(false);
 
   const usarExterno = props.usarCatalogoExterno ?? props.items != null;
   const catalogoHook = useEspecialidadesCatalogo({ enabled: !usarExterno });
@@ -102,6 +106,8 @@ export function EspecialidadCombobox(props: EspecialidadComboboxProps) {
     setOpen(false);
   };
 
+  const allowCreateId = isIdMode && props.allowCreate && !!props.onCreateNew;
+
   const confirmarTextoManual = () => {
     const texto = query.trim();
     if (!texto) return;
@@ -111,10 +117,24 @@ export function EspecialidadCombobox(props: EspecialidadComboboxProps) {
         pick(porNombre);
         return;
       }
+      if (allowCreateId) void agregarNuevoId();
       return;
     }
     props.onChange(texto);
     setOpen(false);
+  };
+
+  const agregarNuevoId = async () => {
+    if (!isIdMode || !props.onCreateNew) return;
+    const nombre = query.trim();
+    if (!nombre || creando) return;
+    setCreando(true);
+    try {
+      const creado = await props.onCreateNew(nombre);
+      pick({ id: creado.id, nombre: creado.nombre, codigo: '', activo: true });
+    } finally {
+      setCreando(false);
+    }
   };
 
   useEffect(() => {
@@ -127,6 +147,7 @@ export function EspecialidadCombobox(props: EspecialidadComboboxProps) {
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
+  const puedeAgregarNuevo = allowCreateId && queryNorm && !hayCoincidenciaExacta && !creando;
   const displayInput = open ? query : (selected?.nombre ?? valueNombre ?? '');
 
   return (
@@ -145,11 +166,16 @@ export function EspecialidadCombobox(props: EspecialidadComboboxProps) {
           aria-controls={listId}
           aria-autocomplete="list"
           value={displayInput}
-          disabled={props.disabled || cargando}
+          disabled={props.disabled || cargando || creando}
           placeholder={
             cargando
               ? 'Cargando especialidades…'
-              : (props.placeholder ?? 'Buscar o seleccionar especialidad…')
+              : creando
+                ? 'Agregando…'
+                : (props.placeholder ??
+                  (allowCreateId
+                    ? 'Buscar o escribir para agregar especialidad…'
+                    : 'Buscar o seleccionar especialidad…'))
           }
           className={props.inputClassName ?? inputBase}
           autoComplete="off"
@@ -169,7 +195,9 @@ export function EspecialidadCombobox(props: EspecialidadComboboxProps) {
             }
             if (e.key === 'Enter') {
               e.preventDefault();
-              if (filtered[0]) pick(filtered[0]);
+              if (filtered[0] && !allowCreateId) pick(filtered[0]);
+              else if (puedeAgregarNuevo) void agregarNuevoId();
+              else if (filtered[0]) pick(filtered[0]);
               else if (props.allowCustom && !isIdMode) confirmarTextoManual();
             }
           }}
@@ -218,11 +246,33 @@ export function EspecialidadCombobox(props: EspecialidadComboboxProps) {
                   }}
                 >
                   <span>{e.nombre}</span>
-                  <span className="ml-2 text-[10px] text-gray-400 uppercase">{e.codigo}</span>
+                  {e.codigo ? (
+                    <span className="ml-2 text-[10px] text-gray-400 uppercase">{e.codigo}</span>
+                  ) : null}
+                  {!e.activo ? (
+                    <span className="ml-2 text-[10px] font-semibold uppercase text-gray-500">
+                      Inactiva
+                    </span>
+                  ) : null}
                 </button>
               </li>
             ))}
-            {props.allowCustom && queryNorm && !hayCoincidenciaExacta && (
+            {puedeAgregarNuevo ? (
+              <li className="border-t border-gray-100">
+                <button
+                  type="button"
+                  disabled={creando}
+                  className="w-full text-left px-3 py-2 text-green-700 hover:bg-green-50 font-medium"
+                  onMouseDown={(ev) => {
+                    ev.preventDefault();
+                    void agregarNuevoId();
+                  }}
+                >
+                  {creando ? 'Agregando…' : `+ Agregar «${query.trim()}»`}
+                </button>
+              </li>
+            ) : null}
+            {props.allowCustom && queryNorm && !hayCoincidenciaExacta && !isIdMode && (
               <li className="border-t border-gray-100">
                 <button
                   type="button"

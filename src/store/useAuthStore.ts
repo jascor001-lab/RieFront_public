@@ -3,6 +3,13 @@
 import { isAxiosError } from 'axios';
 import { create } from 'zustand';
 import { authService, LoginRequest, User } from '@/api/authService';
+import { allowLocalAuth } from '@/lib/security';
+import {
+  guardarSesionDiseno,
+  leerSesionDiseno,
+  limpiarSesionDiseno,
+  marcarSesionOk,
+} from '@/lib/devSession';
 
 // Usuarios locales para validación sin backend
 interface LocalUser {
@@ -44,6 +51,8 @@ interface AuthState {
   enterSession: () => void;
   logout: () => void;
   clearError: () => void;
+  /** Restaura sesión de diseño tras recargar (solo desarrollo). */
+  hydrateDesignSession: () => boolean;
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
@@ -61,6 +70,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       if (response.token) {
         localStorage.setItem('token', response.token);
       }
+      marcarSesionOk();
 
       set({
         user: response.user,
@@ -72,10 +82,13 @@ export const useAuthStore = create<AuthState>((set) => ({
     } catch (error: unknown) {
       const credEmail = credentials.email.trim().toLowerCase();
       const credPass = credentials.password;
-      const foundLocal = LOCAL_USERS.find(
-        (u) => u.email.trim().toLowerCase() === credEmail && u.password === credPass
-      );
+      const foundLocal = allowLocalAuth()
+        ? LOCAL_USERS.find(
+            (u) => u.email.trim().toLowerCase() === credEmail && u.password === credPass
+          )
+        : undefined;
       if (foundLocal) {
+        guardarSesionDiseno(foundLocal.user);
         set({
           user: foundLocal.user,
           isAuthenticated: true,
@@ -114,12 +127,21 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   enterSession: () => {
+    if (!allowLocalAuth()) {
+      set({
+        isAuthenticated: false,
+        isLoading: false,
+        error: 'Configure SSO o habilite acceso local solo en desarrollo.',
+      });
+      return;
+    }
     const defaultUser = LOCAL_USERS[0]?.user ?? {
       name: 'Personal',
       lastname: 'MoliRie',
       age: 0,
       area: 'Clinica',
     };
+    guardarSesionDiseno(defaultUser);
     set({
       user: defaultUser,
       isAuthenticated: true,
@@ -128,8 +150,21 @@ export const useAuthStore = create<AuthState>((set) => ({
     });
   },
 
+  hydrateDesignSession: () => {
+    const user = leerSesionDiseno();
+    if (!user) return false;
+    set({
+      user,
+      isAuthenticated: true,
+      isLoading: false,
+      error: null,
+    });
+    return true;
+  },
+
   logout: () => {
     localStorage.removeItem('token');
+    limpiarSesionDiseno();
     set({
       user: null,
       isAuthenticated: false,

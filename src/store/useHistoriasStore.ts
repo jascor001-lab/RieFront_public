@@ -24,6 +24,8 @@ export type HistoriaClinica = {
   telefono?: string;
   email?: string;
   fechaPrimeraConsulta?: string;
+  /** JSON `ExpedienteTerapeutico` (5 módulos clínicos + detalle por sección). */
+  expedienteJson?: string;
 };
 
 export type SeguimientoClinico = {
@@ -38,6 +40,7 @@ export type SeguimientoClinico = {
   evaluacion: string;
   plan: string;
   observaciones: string;
+  asistioSesion?: boolean;
 };
 
 export type SeguimientoClinicoInput = Omit<SeguimientoClinico, 'id'> & { id?: string };

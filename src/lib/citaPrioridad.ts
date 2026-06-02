@@ -4,10 +4,11 @@ export type CitaPrioridad = 'emergencia' | 'urgencia' | 'normal';
 
 export const PRIORIDADES_CITA: CitaPrioridad[] = ['emergencia', 'urgencia', 'normal'];
 
+/** Etiqueta en UI (columna/filtro «Estado»: Alta, Media, Baja). */
 export const ETIQUETA_PRIORIDAD: Record<CitaPrioridad, string> = {
-  emergencia: 'Emergencia',
-  urgencia: 'Urgencia',
-  normal: 'Normal',
+  emergencia: 'Alta',
+  urgencia: 'Media',
+  normal: 'Baja',
 };
 
 export const ORDEN_PRIORIDAD: Record<CitaPrioridad, number> = {

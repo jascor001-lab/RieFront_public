@@ -7,7 +7,7 @@ import { nombreMedicoCompleto } from '@/lib/medicoDisplay';
 type Props = {
   especialidadNombre: string;
   value: string;
-  onChange: (nombreMedico: string) => void;
+  onChange: (nombreMedico: string, medicoId?: string) => void;
   disabled?: boolean;
   required?: boolean;
   label?: string;
@@ -20,7 +20,7 @@ export function MedicoPorEspecialidadSelect({
   onChange,
   disabled = false,
   required = false,
-  label = 'Médico responsable',
+  label = 'Terapeuta responsable',
   className = '',
 }: Props) {
   const { medicosDisponibles, especialidadSeleccionada, tieneEspecialidad } =
@@ -43,9 +43,7 @@ export function MedicoPorEspecialidadSelect({
         {label}
         {required ? <span className="text-red-500"> *</span> : null}
       </label>
-      {!tieneEspecialidad ? (
-        <p className="text-xs text-gray-500 py-2">Primero seleccione el área / especialidad.</p>
-      ) : medicosDisponibles.length > 0 ? (
+      {medicosDisponibles.length > 0 ? (
         <select
           required={required}
           disabled={disabled}
@@ -55,11 +53,14 @@ export function MedicoPorEspecialidadSelect({
             const medico = medicosDisponibles.find(
               (m) => (m.backendId ?? String(m.id)) === valor || nombreMedicoCompleto(m) === valor
             );
-            onChange(medico ? nombreMedicoCompleto(medico) : valor);
+            onChange(
+              medico ? nombreMedicoCompleto(medico) : valor,
+              medico?.backendId?.trim() || undefined
+            );
           }}
           className={inputClass}
         >
-          <option value="">Seleccionar médico…</option>
+          <option value="">Seleccionar terapeuta…</option>
           {value &&
           !medicosDisponibles.some((m) => nombreMedicoCompleto(m) === value.trim()) ? (
             <option value={value}>{value} (registrado)</option>
@@ -73,9 +74,15 @@ export function MedicoPorEspecialidadSelect({
         </select>
       ) : (
         <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-          No hay médicos activos para{' '}
-          <strong>{especialidadSeleccionada?.nombre ?? especialidadNombre}</strong>. Regístrelos en el
-          módulo Médicos.
+          {tieneEspecialidad ? (
+            <>
+              No hay terapeutas activos para{' '}
+              <strong>{especialidadSeleccionada?.nombre ?? especialidadNombre}</strong>. Regístrelos en
+              Terapeutas.
+            </>
+          ) : (
+            <>No hay terapeutas activos registrados. Agregue el equipo en Terapeutas.</>
+          )}
         </p>
       )}
     </div>

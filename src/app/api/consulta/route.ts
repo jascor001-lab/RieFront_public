@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { consultaPostPayloadDesdeRecord } from '@/lib/consultaBd';
 import { getBackendConsultaBase } from '@/lib/backendOrigin';
 
@@ -33,9 +34,7 @@ export async function GET() {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de consultas',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }
@@ -99,9 +98,7 @@ export async function POST(req: Request) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de consultas',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

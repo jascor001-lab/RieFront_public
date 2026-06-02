@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendMedicamentoBase } from '@/lib/backendOrigin';
 
 type RouteParams = { params: Promise<{ pacienteId: string }> };
@@ -12,7 +13,14 @@ export async function GET(_req: Request, { params }: RouteParams) {
 
   const enc = encodeURIComponent(pacienteId.trim());
   const base = `${getBackendMedicamentoBase()}/paciente`;
-  const targets = [`${base}/${enc}`, `${base}/${enc}/`];
+  /** Nest: listado por body/query o por path según versión del API. */
+  const targets = [
+    `${base}/${enc}`,
+    `${base}/${enc}/`,
+    `${base}?paciente_id=${enc}`,
+    base,
+    `${base}/`,
+  ];
 
   let lastStatus = 502;
   let lastBody: unknown = { message: 'No se pudo obtener los medicamentos del paciente' };
@@ -39,9 +47,7 @@ export async function GET(_req: Request, { params }: RouteParams) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo obtener los medicamentos del paciente',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }
@@ -81,7 +87,7 @@ export async function POST(req: Request, { params }: RouteParams) {
 
   const enc = encodeURIComponent(pid);
   const base = `${getBackendMedicamentoBase()}/paciente`;
-  const targets = [`${base}/${enc}`, `${base}/${enc}/`];
+  const targets = [base, `${base}/`, `${base}/${enc}`, `${base}/${enc}/`];
 
   let lastStatus = 502;
   let lastBody: unknown = { message: 'No se pudo registrar el medicamento del paciente' };
@@ -109,9 +115,7 @@ export async function POST(req: Request, { params }: RouteParams) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo registrar el medicamento del paciente',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

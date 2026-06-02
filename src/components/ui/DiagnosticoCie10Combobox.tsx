@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ICD_MIN_QUERY, useIcdSearch } from '@/hooks/useIcdSearch';
 import {
   buscarIcdPorCodigo,
@@ -26,12 +27,22 @@ type Props = {
 const inputBase =
   'w-full rounded-xl border border-gray-200 px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-green-500 focus:border-green-500 disabled:bg-gray-100 disabled:text-gray-500 read-only:bg-gray-100 read-only:cursor-not-allowed';
 
+const LIST_MAX_H = 240;
+const LIST_GAP = 4;
+
+type ListPosition = {
+  top: number;
+  left: number;
+  width: number;
+  maxHeight: number;
+};
+
 export function DiagnosticoCie10Combobox({
   valueCodigo,
   valueNombre = '',
   onChange,
   destino = 'consulta',
-  label = 'Diagnóstico CIE-10 (opcional)',
+  label = 'Diagnóstico CIE-11',
   required = false,
   disabled = false,
   readOnly = false,
@@ -41,7 +52,9 @@ export function DiagnosticoCie10Combobox({
 }: Props) {
   const listId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
+  const [listPos, setListPos] = useState<ListPosition | null>(null);
   const [nombreLocal, setNombreLocal] = useState(valueNombre.trim());
   const [resolviendoNombre, setResolviendoNombre] = useState(false);
 
@@ -116,15 +129,113 @@ export function DiagnosticoCie10Combobox({
     buscar();
   };
 
+  const updateListPosition = useCallback(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - LIST_GAP;
+    const spaceAbove = rect.top - LIST_GAP;
+    const openUp = spaceBelow < 160 && spaceAbove > spaceBelow;
+    const maxHeight = Math.min(
+      LIST_MAX_H,
+      Math.max(120, openUp ? spaceAbove : spaceBelow)
+    );
+    const top = openUp
+      ? Math.max(LIST_GAP, rect.top - maxHeight - LIST_GAP)
+      : rect.bottom + LIST_GAP;
+    setListPos({
+      top,
+      left: rect.left,
+      width: rect.width,
+      maxHeight,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      setListPos(null);
+      return;
+    }
+    updateListPosition();
+    const onScrollOrResize = () => updateListPosition();
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    return () => {
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+    };
+  }, [open, updateListPosition, items.length, cargando, buscado]);
+
   useEffect(() => {
     const onDocClick = (ev: MouseEvent) => {
-      if (!containerRef.current?.contains(ev.target as Node)) {
-        setOpen(false);
-      }
+      const target = ev.target as Node;
+      if (containerRef.current?.contains(target)) return;
+      const portalList = document.getElementById(listId);
+      if (portalList?.contains(target)) return;
+      setOpen(false);
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
-  }, []);
+  }, [listId]);
+
+  const listContent = (
+    <>
+      {query.trim().length < ICD_MIN_QUERY && (
+        <li className="px-3 py-2 text-gray-500">
+          Escriba al menos {ICD_MIN_QUERY} caracteres y pulse la lupa. El diagnóstico actual no se
+          pierde.
+        </li>
+      )}
+      {query.trim().length >= ICD_MIN_QUERY && !buscado && !cargando && (
+        <li className="px-3 py-2 text-green-700 bg-green-50/80">
+          Pulse la lupa para buscar en el catálogo OMS.
+        </li>
+      )}
+      {cargando && <li className="px-3 py-2 text-gray-500">Buscando en catálogo OMS…</li>}
+      {error && <li className="px-3 py-2 text-red-600">{error}</li>}
+      {buscado &&
+        !cargando &&
+        !error &&
+        query.trim().length >= ICD_MIN_QUERY &&
+        items.length === 0 && (
+          <li className="px-3 py-2 text-gray-400">Sin resultados para esta búsqueda.</li>
+        )}
+      {items.map((item) => (
+        <li key={`${item.id}-${item.codigo}`}>
+          <button
+            type="button"
+            role="option"
+            className="w-full text-left px-3 py-2 hover:bg-green-50 focus:bg-green-50 focus:outline-none"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => pick(item)}
+          >
+            <span className="block font-medium text-gray-900 leading-snug">{item.nombre}</span>
+            <span className="block text-xs font-mono text-green-800 mt-0.5">{item.codigo}</span>
+          </button>
+        </li>
+      ))}
+      {hayMas && (
+        <li className="border-t border-gray-100 px-2 py-1">
+          <button
+            type="button"
+            disabled={cargandoMas}
+            className="w-full rounded-lg py-2 text-xs font-semibold text-green-700 hover:bg-green-50 disabled:opacity-50"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => cargarMas()}
+          >
+            {cargandoMas
+              ? 'Cargando…'
+              : `Ver más (${meta?.currentPage ?? 1} / ${meta?.totalPages ?? 1})`}
+          </button>
+        </li>
+      )}
+      {meta && items.length > 0 && (
+        <li className="px-3 py-1.5 text-[10px] text-green-700 border-t border-green-50 bg-green-50/50">
+          Catálogo OMS · {meta.total} coincidencia{meta.total === 1 ? '' : 's'}
+        </li>
+      )}
+    </>
+  );
 
   return (
     <div ref={containerRef} className={className ?? 'block'}>
@@ -167,6 +278,7 @@ export function DiagnosticoCie10Combobox({
       <div className="relative flex gap-2">
         <div className="relative min-w-0 flex-1">
           <input
+            ref={inputRef}
             type="text"
             role="combobox"
             aria-expanded={open}
@@ -182,7 +294,10 @@ export function DiagnosticoCie10Combobox({
             className={`${inputClassName ?? inputBase} pr-3`}
             autoComplete="off"
             onFocus={() => {
-              if (!bloqueado) setOpen(true);
+              if (!bloqueado) {
+                setOpen(true);
+                requestAnimationFrame(() => updateListPosition());
+              }
             }}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -201,70 +316,28 @@ export function DiagnosticoCie10Combobox({
             }}
           />
 
-          {open && !bloqueado && (
-            <ul
-              id={listId}
-              role="listbox"
-              className="absolute z-[200] mt-1 w-full max-h-60 overflow-y-auto rounded-xl border border-gray-200 bg-white shadow-lg py-1 text-sm"
-            >
-              {query.trim().length < ICD_MIN_QUERY && (
-                <li className="px-3 py-2 text-gray-500">
-                  Escriba al menos {ICD_MIN_QUERY} caracteres y pulse la lupa. El diagnóstico
-                  actual no se pierde.
-                </li>
-              )}
-              {query.trim().length >= ICD_MIN_QUERY && !buscado && !cargando && (
-                <li className="px-3 py-2 text-green-700 bg-green-50/80">
-                  Pulse la lupa para buscar en el catálogo OMS.
-                </li>
-              )}
-              {cargando && (
-                <li className="px-3 py-2 text-gray-500">Buscando en catálogo OMS…</li>
-              )}
-              {error && <li className="px-3 py-2 text-red-600">{error}</li>}
-              {buscado &&
-                !cargando &&
-                !error &&
-                query.trim().length >= ICD_MIN_QUERY &&
-                items.length === 0 && (
-                  <li className="px-3 py-2 text-gray-400">Sin resultados para esta búsqueda.</li>
-                )}
-            {items.map((item) => (
-              <li key={`${item.id}-${item.codigo}`}>
-                <button
-                  type="button"
-                  role="option"
-                  className="w-full text-left px-3 py-2 hover:bg-green-50 focus:bg-green-50 focus:outline-none"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => pick(item)}
-                >
-                  <span className="block font-medium text-gray-900 leading-snug">{item.nombre}</span>
-                  <span className="block text-xs font-mono text-green-800 mt-0.5">{item.codigo}</span>
-                </button>
-              </li>
-            ))}
-            {hayMas && (
-              <li className="border-t border-gray-100 px-2 py-1">
-                <button
-                  type="button"
-                  disabled={cargandoMas}
-                  className="w-full rounded-lg py-2 text-xs font-semibold text-green-700 hover:bg-green-50 disabled:opacity-50"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => cargarMas()}
-                >
-                  {cargandoMas
-                    ? 'Cargando…'
-                    : `Ver más (${meta?.currentPage ?? 1} / ${meta?.totalPages ?? 1})`}
-                </button>
-              </li>
+          {open &&
+            !bloqueado &&
+            listPos &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <ul
+                id={listId}
+                role="listbox"
+                style={{
+                  position: 'fixed',
+                  top: listPos.top,
+                  left: listPos.left,
+                  width: listPos.width,
+                  maxHeight: listPos.maxHeight,
+                  zIndex: 9999,
+                }}
+                className="overflow-y-auto overscroll-contain rounded-xl border border-gray-200 bg-white py-1 text-sm shadow-xl ring-1 ring-black/5"
+              >
+                {listContent}
+              </ul>,
+              document.body
             )}
-              {meta && items.length > 0 && (
-                <li className="px-3 py-1.5 text-[10px] text-green-700 border-t border-green-50 bg-green-50/50">
-                  Catálogo OMS · {meta.total} coincidencia{meta.total === 1 ? '' : 's'}
-                </li>
-              )}
-            </ul>
-          )}
         </div>
 
         <button

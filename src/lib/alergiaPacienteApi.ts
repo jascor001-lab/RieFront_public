@@ -239,49 +239,30 @@ export function parseAlergiasPacienteApi(raw: unknown): AlergiaPacienteItem[] {
 
 
 export function alergiasPacienteDesdeRegistros(
-
   items: AlergiaPacienteItem[]
-
 ): { alergias: AlergiaPacienteItem[]; sinAlergias: boolean } {
-
-  const sinAlergias = items.some(esCatalogoSinAlergias);
-
-  if (sinAlergias) {
-
-    const none = items.find(esCatalogoSinAlergias);
-
-    return {
-
-      sinAlergias: true,
-
-      alergias: [
-
-        none
-
-          ? itemPacienteSinAlergias({
-
-              id: none.catalogoId,
-
-              tipo: 'leve',
-
-              nombre: none.nombre,
-
-              descripcion: none.observaciones,
-
-              activo: true,
-
-            })
-
-          : itemPacienteSinAlergias(),
-
-      ],
-
-    };
-
+  const reales = items.filter((a) => !esCatalogoSinAlergias(a));
+  if (reales.length > 0) {
+    return { sinAlergias: false, alergias: reales };
   }
 
-  return { sinAlergias: false, alergias: items.filter((a) => !esCatalogoSinAlergias(a)) };
+  const none = items.find(esCatalogoSinAlergias);
+  if (none) {
+    return {
+      sinAlergias: true,
+      alergias: [
+        itemPacienteSinAlergias({
+          id: none.catalogoId,
+          tipo: 'leve',
+          nombre: none.nombre,
+          descripcion: none.observaciones,
+          activo: true,
+        }),
+      ],
+    };
+  }
 
+  return { sinAlergias: false, alergias: [] };
 }
 
 
@@ -316,28 +297,18 @@ export async function obtenerCatalogoAlergiaPorId(
 
 
 
-/** GET `/api/paciente/{pacienteId}/alergias` */
-
-export async function listarAlergiasPacienteEnBd(pacienteId: string): Promise<AlergiaPacienteItem[]> {
-
-  const id = pacienteId.trim();
-
-  if (!id) return [];
-
-  const res = await fetch(apiAlergiasPaciente(id), {
-
-    method: 'GET',
-
-    cache: 'no-store',
-
-  });
-
+async function fetchAlergiasPacienteDesdeUrl(url: string): Promise<AlergiaPacienteItem[]> {
+  const res = await fetch(url, { method: 'GET', cache: 'no-store' });
   if (!res.ok) return [];
-
   const body = await res.json().catch(() => []);
-
   return parseAlergiasPacienteApi(body);
+}
 
+/** GET `/api/paciente/{pacienteId}/alergias` (solo registros del paciente, no el catálogo maestro). */
+export async function listarAlergiasPacienteEnBd(pacienteId: string): Promise<AlergiaPacienteItem[]> {
+  const id = pacienteId.trim();
+  if (!id) return [];
+  return fetchAlergiasPacienteDesdeUrl(apiAlergiasPaciente(id));
 }
 
 
@@ -534,6 +505,16 @@ export async function registrarAlergiasPendientesEnBd(
     }
   };
 
+  const pendientesReales = alergias.filter(
+    (a) => !esCatalogoSinAlergias(a) && !a.registroId?.trim()
+  );
+  if (pendientesReales.length > 0) {
+    for (const item of pendientesReales) {
+      await registrarSiFalta(item);
+    }
+    return avisos.length ? avisos.join(' ') : null;
+  }
+
   if (sinAlergias) {
     if (!actuales.some(esCatalogoSinAlergias)) {
       const none = alergias.find(esCatalogoSinAlergias) ?? itemPacienteSinAlergias();
@@ -542,12 +523,6 @@ export async function registrarAlergiasPendientesEnBd(
     return avisos.length ? avisos.join(' ') : null;
   }
 
-  const pendientes = alergias.filter(
-    (a) => !esCatalogoSinAlergias(a) && !a.registroId?.trim()
-  );
-  for (const item of pendientes) {
-    await registrarSiFalta(item);
-  }
   return avisos.length ? avisos.join(' ') : null;
 }
 

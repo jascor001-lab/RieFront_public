@@ -6,6 +6,8 @@ export * from './ui/card/Card';
 
 // ================= LAYOUT =================
 export * from './layout/sidebar/Sidebar';
+export * from './layout/sidebar/SidebarToggleButton';
+export * from './layout/DashboardLayoutClient';
 export * from './layout/topbar/TopBar';
 export * from './layout/PageTransition';
 //export * from './layout/container/MainContainer';

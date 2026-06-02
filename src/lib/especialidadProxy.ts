@@ -1,4 +1,5 @@
 import 'server-only';
+import { devErrorSpread } from '@/lib/security';
 
 import { NextResponse } from 'next/server';
 import { getBackendEspecialidadBase, getBackendOrigin } from '@/lib/backendOrigin';
@@ -129,9 +130,7 @@ export async function proxyEspecialidadCollection(
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el catálogo de especialidades',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }
@@ -187,9 +186,7 @@ export async function proxyEspecialidadById(
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con la especialidad solicitada',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

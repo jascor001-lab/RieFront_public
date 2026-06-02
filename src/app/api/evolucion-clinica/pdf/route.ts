@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendEvolucionBase } from '@/lib/backendOrigin';
 
 /** Proxy para subir el PDF resumido de la historia clínica al backend. */
@@ -39,9 +40,7 @@ export async function POST(req: Request) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de evolución clínica',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

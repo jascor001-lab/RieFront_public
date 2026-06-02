@@ -1,5 +1,13 @@
 import { create } from 'zustand';
 import { parseFechaDDMMYYYY, type Cita } from '@/data/citasMock';
+import { normalizarSituacionCitaUi } from '@/lib/citaBd';
+
+function normalizarCitas(citas: Cita[]): Cita[] {
+  return citas.map((c) => ({
+    ...c,
+    estado: normalizarSituacionCitaUi(c.estado),
+  }));
+}
 
 type CitasState = {
   citas: Cita[];
@@ -19,7 +27,7 @@ function ordenarPorProximidad(citas: Cita[]): Cita[] {
 
 export const useCitasStore = create<CitasState>((set) => ({
   citas: [],
-  setCitas: (citas) => set({ citas: ordenarPorProximidad(citas) }),
+  setCitas: (citas) => set({ citas: ordenarPorProximidad(normalizarCitas(citas)) }),
   addCita: (cita) =>
     set((state) => {
       const existe = state.citas.some((c) => c.id === cita.id);
@@ -31,7 +39,19 @@ export const useCitasStore = create<CitasState>((set) => ({
   updateCita: (id, patch) =>
     set((state) => ({
       citas: ordenarPorProximidad(
-        state.citas.map((c) => (c.id === id ? { ...c, ...patch } : c))
+        normalizarCitas(
+          state.citas.map((c) =>
+            c.id === id
+              ? {
+                  ...c,
+                  ...patch,
+                  ...(patch.estado != null
+                    ? { estado: normalizarSituacionCitaUi(patch.estado) }
+                    : {}),
+                }
+              : c
+          )
+        )
       ),
     })),
 }));

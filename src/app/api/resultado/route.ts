@@ -1,10 +1,16 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import {
-  buildResultadoPostPayload,
+  normalizarTipoResultado,
+  payloadResultadoDesdeRecord,
   validarResultadoSeguimientoParaBd,
-  type ResultadoSeguimientoInput,
+  type ResultadoPostPayload,
 } from '@/lib/resultadoBd';
 import { getBackendResultadoBase } from '@/lib/backendOrigin';
+
+function str(v: unknown): string {
+  return String(v ?? '').trim();
+}
 
 function resultadoTargets(): string[] {
   const base = getBackendResultadoBase();
@@ -37,9 +43,7 @@ export async function GET() {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de resultados',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }
@@ -60,25 +64,31 @@ export async function POST(req: Request) {
   }
 
   const record = body as Record<string, unknown>;
-  const form: ResultadoSeguimientoInput = {
-    consultaId: String(record.consulta_id ?? record.consultaId ?? '').trim(),
-    diagnostico: String(record.diagnostico ?? '').trim(),
-    codigoCie10: String(record.codigo_cie10 ?? record.codigoCie10 ?? '').trim(),
-    codigoCie10Nombre: String(record.codigo_cie10_nombre ?? record.codigoCie10Nombre ?? '').trim(),
-    servicioDerivadoId: String(record.servicio_derivado ?? record.servicioDerivado ?? '').trim(),
-    servicioDerivadoNombre: '',
-    tipoResultado: String(record.tipo_resultado ?? record.tipoResultado ?? 'CONTROL') as ResultadoSeguimientoInput['tipoResultado'],
-    indicaciones: String(record.indicaciones ?? '').trim(),
-    requiereSeguimiento: Boolean(record.requiere_seguimiento ?? record.requiereSeguimiento),
-    fechaSgteRevision: String(record.fecha_sgte_revision ?? record.fechaSgteRevision ?? '').trim(),
-  };
 
-  const errVal = validarResultadoSeguimientoParaBd(form);
+  const errVal = validarResultadoSeguimientoParaBd({
+    consultaId: str(record.consulta_id ?? record.consultaId),
+    diagnostico: str(record.diagnostico),
+    tipoResultado: normalizarTipoResultado(record.tipo_resultado ?? record.tipoResultado),
+    requiereSeguimiento: Boolean(record.requiere_seguimiento ?? record.requiereSeguimiento),
+    fechaSgteRevision: str(record.fecha_sgte_revision ?? record.fechaSgteRevision),
+  } as Parameters<typeof validarResultadoSeguimientoParaBd>[0]);
+
   if (errVal) {
     return NextResponse.json({ message: errVal }, { status: 400 });
   }
 
-  const payload = buildResultadoPostPayload(form);
+  let payload: ResultadoPostPayload;
+  try {
+    payload = payloadResultadoDesdeRecord(record);
+  } catch (err) {
+    return NextResponse.json(
+      {
+        message: 'No se pudo preparar el resultado para guardar.',
+        ...devErrorSpread(err),
+      },
+      { status: 400 }
+    );
+  }
   const targets = resultadoTargets();
   let lastStatus = 502;
   let lastBody: unknown = { message: 'No se pudo conectar con el servicio de resultados' };
@@ -106,9 +116,7 @@ export async function POST(req: Request) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de resultados',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

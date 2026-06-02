@@ -1,4 +1,5 @@
 import 'server-only';
+import { devErrorSpread } from '@/lib/security';
 
 import { getBackendMedicoBase } from '@/lib/backendOrigin';
 
@@ -65,9 +66,7 @@ async function proxyMedicoEspecialidad(
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de especialidades del médico',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

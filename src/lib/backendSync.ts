@@ -24,6 +24,7 @@ import {
 } from '@/lib/especialidadApi';
 import { leerEspecialidadMedicoCache } from '@/lib/medicoEspecialidadCache';
 import type { Medico, MedicoEstado } from '@/store/useMedicosStore';
+import { fetchApi, mensajeErrorApi } from '@/lib/clientFetch';
 
 type AdmisionApiItem = Record<string, unknown>;
 
@@ -133,7 +134,10 @@ function normalizarNombreCompleto(raw: string): string {
 function isoToDdMmYyyy(raw: string): string {
   const s = str(raw);
   const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return s || fechaHoyPeruStr();
+  if (!m) return s.includes('/') ? s : fechaHoyPeruStr();
+  const year = Number(m[1]);
+  const hoy = new Date();
+  if (year < 2020 || year > hoy.getFullYear() + 1) return fechaHoyPeruStr();
   return `${m[3]}/${m[2]}/${m[1]}`;
 }
 
@@ -329,6 +333,13 @@ export function parseMedicosApi(raw: unknown, actuales: Medico[] = []): Medico[]
         espIdsArr.length > 0 ? espIdsArr : existente?.especialidadesIds;
       const especialidadId = espIdRaw || existente?.especialidadId;
 
+      const tipoEspId = str(
+        item.tipo_especialista_id ??
+          item.tipoEspecialistaId ??
+          item.id_tipo_especialista ??
+          item.tipo_especialista
+      );
+
       const medico: Medico = {
         id,
         backendId,
@@ -355,6 +366,7 @@ export function parseMedicosApi(raw: unknown, actuales: Medico[] = []): Medico[]
       };
       if (especialidadId) medico.especialidadId = especialidadId;
       if (especialidadesIds?.length) medico.especialidadesIds = especialidadesIds;
+      if (tipoEspId) medico.tipoEspecialistaId = tipoEspId;
       return medico;
     })
     .filter((m) => m.nombres !== '—' || m.dni !== '—');
@@ -394,6 +406,24 @@ export type MedicoFormPayload = {
 /** Cuerpo PATCH para cambiar estado laboral (`activo` en backend). */
 export function buildMedicoPatchEstadoPayload(estado: MedicoEstado): Record<string, unknown> {
   return { activo: estado === 'Activo' };
+}
+
+/** Cuerpo PATCH con estado y/o especialidades del catálogo Nest. */
+export function buildMedicoPatchPayload(opts: {
+  estado?: MedicoEstado;
+  especialidadesIds?: string[];
+}): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (opts.estado != null) {
+    body.activo = opts.estado === 'Activo';
+  }
+  if (opts.especialidadesIds != null) {
+    const especialidades = especialidadesNumericasParaNest(opts.especialidadesIds);
+    if (especialidades.length > 0) {
+      body.especialidades = especialidades;
+    }
+  }
+  return body;
 }
 
 /** Cuerpo POST para `POST http://host:3006/api/medico`. */
@@ -595,7 +625,14 @@ function mergeHistoriasDesdeFilas(rows: AdmisionApiItem[], actuales: HistoriaCli
     const existente = actualByDni.get(dni);
     const nombre = nombrePacienteDesdeFila(row);
     const fechaIngreso = isoToDdMmYyyy(
-      firstNonEmpty(row.created_at, row.fecha_creacion, row.fecha_registro, row.createdAt)
+      firstNonEmpty(
+        row.fecha_admision,
+        row.fecha,
+        row.created_at,
+        row.fecha_creacion,
+        row.fecha_registro,
+        row.createdAt
+      )
     );
     const distrito = firstNonEmpty(
       row.vivienda_direccion,
@@ -683,34 +720,58 @@ export function buildHistoriasDesdeAdmision(
   return mergeHistoriasDesdeFilas(extractFilasApi(admisionRaw), actuales);
 }
 
+export type CargaHistoriasResult = {
+  historias: HistoriaClinica[];
+  errorSync: string | null;
+};
+
 /** Combina pacientes + admisión y enriquece con evoluciones si el endpoint responde. */
 export async function cargarHistoriasDesdeBackend(
   actuales: HistoriaClinica[]
-): Promise<HistoriaClinica[]> {
+): Promise<CargaHistoriasResult> {
   let merged = [...actuales];
+  let pacOk = false;
+  let admOk = false;
+  let ultimoError = '';
 
   try {
-    const pacRes = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
+    const pacRes = await fetchApi('/api/paciente', { method: 'GET' });
     if (pacRes.ok) {
+      pacOk = true;
       const pacBody = await pacRes.json().catch(() => []);
       merged = buildHistoriasDesdePacientes(pacBody, merged);
+    } else {
+      ultimoError = await mensajeErrorApi(
+        pacRes,
+        'No se pudo cargar pacientes desde el servidor.'
+      );
     }
   } catch {
-    /* pacientes no disponibles */
+    ultimoError =
+      'No hay conexión con el servidor de pacientes. Revise BACKEND_ORIGIN y que Nest esté activo.';
   }
 
   try {
-    const admRes = await fetch('/api/admision', { method: 'GET', cache: 'no-store' });
+    const admRes = await fetchApi('/api/admision', { method: 'GET' });
     if (admRes.ok) {
+      admOk = true;
       const admBody = await admRes.json().catch(() => []);
       merged = buildHistoriasDesdeAdmision(admBody, merged);
+    } else if (!pacOk) {
+      ultimoError = await mensajeErrorApi(
+        admRes,
+        'No se pudo cargar admisión desde el servidor.'
+      );
     }
   } catch {
-    /* admisión no disponible */
+    if (!pacOk) {
+      ultimoError =
+        'No hay conexión con el servidor de admisión. Revise BACKEND_ORIGIN y que Nest esté activo.';
+    }
   }
 
   try {
-    const evoRes = await fetch('/api/evolucion-clinica', { method: 'GET', cache: 'no-store' });
+    const evoRes = await fetchApi('/api/evolucion-clinica', { method: 'GET' });
     if (evoRes.ok) {
       const evoBody = await evoRes.json().catch(() => []);
       merged = enriquecerHistoriasConEvolucion(merged, evoBody);
@@ -719,7 +780,12 @@ export async function cargarHistoriasDesdeBackend(
     /* evoluciones opcionales */
   }
 
-  return merged;
+  const errorSync =
+    !pacOk && !admOk
+      ? ultimoError || 'No se pudo cargar el listado desde el servidor.'
+      : null;
+
+  return { historias: merged, errorSync };
 }
 
 export function enriquecerHistoriasConEvolucion(

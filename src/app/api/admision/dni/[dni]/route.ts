@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendOrigin } from '@/lib/backendOrigin';
 
 type Params = { params: { dni: string } };
@@ -43,9 +44,7 @@ export async function GET(_req: Request, { params }: Params) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de admisión',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

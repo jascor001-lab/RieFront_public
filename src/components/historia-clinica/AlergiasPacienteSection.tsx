@@ -12,10 +12,7 @@ import {
   esCatalogoSinAlergias,
   itemPacienteSinAlergias,
 } from '@/lib/catalogoAlergiaSinAlergias';
-import {
-  cargarAlergiasPacienteDesdeBd,
-  esAlergiaPersistidaEnPaciente,
-} from '@/lib/alergiaPacienteApi';
+import { cargarAlergiasPacienteDesdeBd } from '@/lib/alergiaPacienteApi';
 import { useCatalogoAlergia } from '@/hooks/useCatalogoAlergia';
 
 type Props = {
@@ -37,8 +34,8 @@ function normalizarBusqueda(s: string): string {
 }
 
 /**
- * Catálogo para elegir; persistencia en GET/POST `/api/paciente/{id}/alergias`.
- * Al guardar la consulta se registran en el paciente (`POST /api/paciente/{id}/alergias`).
+ * Solo muestra en la consulta las alergias que el usuario elige.
+ * El expediente del paciente se usa como referencia para incluir, no se precarga todo.
  */
 export function AlergiasPacienteSection({
   pacienteId = '',
@@ -51,6 +48,8 @@ export function AlergiasPacienteSection({
 }: Props) {
   const listId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const bloqueado = readOnly || disabled || sinAlergias;
   const pid = pacienteId.trim();
 
@@ -60,20 +59,25 @@ export function AlergiasPacienteSection({
   const [seleccionId, setSeleccionId] = useState('');
   const [cargandoBd, setCargandoBd] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [expedienteAlergias, setExpedienteAlergias] = useState<AlergiaPacienteItem[]>([]);
+  const [expedienteSinAlergias, setExpedienteSinAlergias] = useState(false);
 
-  const { registradas, pendientes } = useMemo(() => {
-    const reg: AlergiaPacienteItem[] = [];
-    const pen: AlergiaPacienteItem[] = [];
-    for (const a of value) {
-      if (esAlergiaPersistidaEnPaciente(a)) reg.push(a);
-      else pen.push(a);
-    }
-    return { registradas: reg, pendientes: pen };
-  }, [value]);
+  const alergiasConsulta = useMemo(
+    () => (sinAlergias ? value.filter(esCatalogoSinAlergias) : value.filter((a) => !esCatalogoSinAlergias(a))),
+    [value, sinAlergias]
+  );
 
-  const idsRegistrados = useMemo(
-    () => new Set(value.map((a) => a.catalogoId)),
+  const idsEnConsulta = useMemo(
+    () => new Set(value.map((a) => a.catalogoId.trim().toLowerCase())),
     [value]
+  );
+
+  const expedienteDisponibles = useMemo(
+    () =>
+      expedienteAlergias.filter(
+        (a) => !esCatalogoSinAlergias(a) && !idsEnConsulta.has(a.catalogoId.trim().toLowerCase())
+      ),
+    [expedienteAlergias, idsEnConsulta]
   );
 
   const puedeAgregarMas = !sinAlergias && !readOnly && !disabled;
@@ -82,12 +86,12 @@ export function AlergiasPacienteSection({
     const q = normalizarBusqueda(query);
     return catalogo.filter((item) => {
       if (esCatalogoSinAlergias(item)) return false;
-      if (idsRegistrados.has(item.id)) return false;
+      if (idsEnConsulta.has(item.id.toLowerCase())) return false;
       if (!q) return true;
       const texto = `${item.nombre} ${item.tipo} ${etiquetaTipoAlergia(item)}`.toLowerCase();
       return normalizarBusqueda(texto).includes(q);
     });
-  }, [catalogo, idsRegistrados, query]);
+  }, [catalogo, idsEnConsulta, query]);
 
   const seleccionado = catalogo.find((c) => c.id === seleccionId) ?? null;
 
@@ -105,7 +109,11 @@ export function AlergiasPacienteSection({
   }, [sinAlergias, catalogo, value, onChange]);
 
   useEffect(() => {
-    if (!pid) return;
+    if (!pid) {
+      setExpedienteAlergias([]);
+      setExpedienteSinAlergias(false);
+      return;
+    }
     let cancelled = false;
     setCargandoBd(true);
     setLoadError('');
@@ -113,8 +121,12 @@ export function AlergiasPacienteSection({
       try {
         const data = await cargarAlergiasPacienteDesdeBd(pid);
         if (cancelled) return;
-        onSinAlergiasChange?.(data.sinAlergias);
-        onChange(data.alergias);
+        setExpedienteAlergias(data.alergias.filter((a) => !esCatalogoSinAlergias(a)));
+        setExpedienteSinAlergias(data.sinAlergias);
+        const tieneSeleccion = valueRef.current.some((a) => !esCatalogoSinAlergias(a));
+        if (!tieneSeleccion && data.sinAlergias) {
+          onSinAlergiasChange?.(true);
+        }
       } catch (err) {
         if (!cancelled) {
           setLoadError(
@@ -138,15 +150,23 @@ export function AlergiasPacienteSection({
       onChange([itemPacienteSinAlergias(buscarSinAlergiasEnCatalogo(catalogo))]);
     } else {
       onSinAlergiasChange?.(false);
-      onChange(value.filter((a) => !esCatalogoSinAlergias(a)));
+      onChange([]);
     }
     setSeleccionId('');
     setQuery('');
     setOpen(false);
   };
 
-  const agregar = () => {
+  const incluirDesdeExpediente = (alergia: AlergiaPacienteItem) => {
+    if (readOnly || disabled) return;
+    if (idsEnConsulta.has(alergia.catalogoId.trim().toLowerCase())) return;
+    if (sinAlergias) onSinAlergiasChange?.(false);
+    onChange([...value.filter((a) => !esCatalogoSinAlergias(a)), { ...alergia }]);
+  };
+
+  const agregarDelCatalogo = () => {
     if (!seleccionado || bloqueado) return;
+    if (esCatalogoSinAlergias(seleccionado)) return;
     const base: AlergiaPacienteItem = {
       catalogoId: seleccionado.id,
       nombre: seleccionado.nombre,
@@ -154,7 +174,8 @@ export function AlergiasPacienteSection({
       estadoClinico: 'Activa',
       observaciones: seleccionado.descripcion || '',
     };
-    onChange([...value, base]);
+    if (sinAlergias) onSinAlergiasChange?.(false);
+    onChange([...value.filter((a) => !esCatalogoSinAlergias(a)), base]);
     setSeleccionId('');
     setQuery('');
     setOpen(false);
@@ -168,13 +189,9 @@ export function AlergiasPacienteSection({
     );
   };
 
-  const eliminar = (index: number) => {
-    onChange(value.filter((_, i) => i !== index));
+  const eliminar = (catalogoId: string) => {
+    onChange(value.filter((a) => a.catalogoId !== catalogoId));
   };
-
-  const listaVisible = sinAlergias
-    ? value.filter(esCatalogoSinAlergias)
-    : value.filter((a) => !esCatalogoSinAlergias(a));
 
   return (
     <div
@@ -214,12 +231,12 @@ export function AlergiasPacienteSection({
       </div>
 
       <p className="text-xs text-gray-600">
-        Las alergias registradas se cargan desde el paciente. Las nuevas se guardan al pulsar{' '}
-        <strong>Guardar y ver evoluciones</strong> (junto con peso, talla y motivo).
+        Elija las alergias que aplican a <strong>esta consulta</strong> desde el expediente o del catálogo.
+        Al guardar, las nuevas se registran en el paciente.
       </p>
 
       {cargandoBd && pid ? (
-        <p className="text-xs text-gray-600">Cargando alergias del paciente…</p>
+        <p className="text-xs text-gray-600">Consultando expediente del paciente…</p>
       ) : null}
       {loadError ? (
         <p className="text-xs text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2">
@@ -229,158 +246,153 @@ export function AlergiasPacienteSection({
 
       {sinAlergias ? (
         <p className="text-sm text-emerald-800 bg-emerald-50/80 border border-emerald-100 rounded-xl px-3 py-2.5">
-          Marcado: <strong>No presenta alergias</strong>. Desmarque la casilla para agregar alergias del catálogo.
+          Marcado: <strong>No presenta alergias</strong>. Desmarque la casilla para elegir alergias.
         </p>
       ) : null}
 
-      {registradas.length > 0 ? (
+      {!sinAlergias && expedienteDisponibles.length > 0 ? (
         <div className="space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-            Alergias registradas en el paciente
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+            En el expediente del paciente (incluir en esta consulta)
           </p>
-          <div className="space-y-2">
-            {registradas.map((alergia) => {
-              const esSinAlergias = esCatalogoSinAlergias(alergia);
-              const idx = value.findIndex(
-                (a) => a.registroId === alergia.registroId || a.catalogoId === alergia.catalogoId
-              );
-              return (
-                <div
-                  key={alergia.registroId ?? alergia.catalogoId}
-                  className={`rounded-xl border px-4 py-3 ${
-                    esSinAlergias
-                      ? 'border-emerald-200 bg-emerald-50/60'
-                      : 'border-slate-200 bg-slate-50/80'
-                  }`}
-                >
-                  <p className="font-semibold text-sm text-gray-900">{alergia.nombre}</p>
-                  <p className="text-xs text-gray-600 mt-1">
-                    {alergia.severidad} · {alergia.estadoClinico}
-                    {alergia.observaciones ? ` · ${alergia.observaciones}` : ''}
-                  </p>
-                  {puedeAgregarMas && !esSinAlergias && idx >= 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => eliminar(idx)}
-                      className="mt-2 text-xs text-rose-600 hover:underline"
-                    >
-                      Quitar de la lista de esta consulta
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })}
+          <div className="flex flex-wrap gap-2">
+            {expedienteDisponibles.map((alergia) => (
+              <button
+                key={alergia.registroId ?? alergia.catalogoId}
+                type="button"
+                disabled={readOnly || disabled}
+                onClick={() => incluirDesdeExpediente(alergia)}
+                className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-gray-800 hover:border-rose-300 hover:bg-rose-50/80 disabled:opacity-60 transition-colors"
+              >
+                <span className="font-medium">{alergia.nombre}</span>
+                <span className="text-rose-600 text-xs font-semibold">+ Incluir</span>
+              </button>
+            ))}
           </div>
         </div>
-      ) : pid && !cargandoBd && !sinAlergias && pendientes.length === 0 ? (
+      ) : null}
+
+      {!sinAlergias &&
+      pid &&
+      !cargandoBd &&
+      expedienteAlergias.length === 0 &&
+      alergiasConsulta.length === 0 ? (
         <p className="text-sm text-gray-500 italic">
-          Este paciente aún no tiene alergias en el servidor. Agregue una desde el catálogo.
+          Sin alergias previas en el expediente. Agregue desde el catálogo si corresponde.
         </p>
       ) : null}
 
-      {(sinAlergias ? listaVisible : pendientes).length > 0 ? (
+      {!sinAlergias && expedienteSinAlergias && expedienteAlergias.length === 0 && alergiasConsulta.length === 0 ? (
+        <p className="text-xs text-slate-600 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2">
+          El expediente indica «sin alergias». Puede dejar la casilla marcada o agregar alergias si hubo cambios.
+        </p>
+      ) : null}
+
+      {alergiasConsulta.length > 0 ? (
         <div className="space-y-3">
-          <p className="text-xs font-semibold uppercase tracking-wide text-amber-700">
-            {pendientes.length > 0 && !sinAlergias ? 'Por guardar en esta consulta' : ''}
+          <p className="text-xs font-semibold uppercase tracking-wide text-rose-700">
+            Alergias de esta consulta ({alergiasConsulta.length})
           </p>
-          {(sinAlergias ? listaVisible : pendientes).map((alergia) => {
-            const idx = value.findIndex((a) => a.catalogoId === alergia.catalogoId);
-            const esSinAlergias = esCatalogoSinAlergias(alergia);
-            return (
-              <div
-                key={alergia.catalogoId}
-                className={`rounded-xl border p-4 shadow-sm ${
-                  esSinAlergias
-                    ? 'border-emerald-200 bg-emerald-50/60'
-                    : 'border-amber-200 bg-amber-50/50'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2 mb-3">
+          {alergiasConsulta.map((alergia) => (
+            <div
+              key={alergia.registroId ?? alergia.catalogoId}
+              className="rounded-xl border border-rose-200 bg-white p-4 shadow-sm"
+            >
+              <div className="flex items-start justify-between gap-2 mb-3">
+                <div>
                   <p className="font-semibold text-gray-900">{alergia.nombre}</p>
-                  {puedeAgregarMas && !esSinAlergias && idx >= 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => eliminar(idx)}
-                      className="text-rose-500 hover:text-rose-700 p-1"
-                      title="Quitar"
-                      aria-label={`Quitar ${alergia.nombre}`}
-                    >
-                      <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
-                        />
-                      </svg>
-                    </button>
-                  ) : null}
+                  {alergia.registroId ? (
+                    <p className="text-[10px] text-slate-500 mt-0.5">Del expediente del paciente</p>
+                  ) : (
+                    <p className="text-[10px] text-amber-700 mt-0.5">Nueva — se guardará al registrar la consulta</p>
+                  )}
                 </div>
-                {!esSinAlergias ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <label className="block space-y-1">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase">Severidad</span>
-                      <select
-                        value={alergia.severidad}
-                        disabled={readOnly || disabled}
-                        onChange={(e) =>
-                          actualizarItem(alergia.catalogoId, {
-                            severidad: e.target.value as AlergiaPacienteItem['severidad'],
-                          })
-                        }
-                        className="w-full rounded-lg border border-rose-100 px-2 py-2 text-sm bg-white"
-                      >
-                        {SEVERIDADES_ALERGIA.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase">Estado clínico</span>
-                      <select
-                        value={alergia.estadoClinico}
-                        disabled={readOnly || disabled}
-                        onChange={(e) =>
-                          actualizarItem(alergia.catalogoId, {
-                            estadoClinico: e.target.value as AlergiaPacienteItem['estadoClinico'],
-                          })
-                        }
-                        className="w-full rounded-lg border border-rose-100 px-2 py-2 text-sm bg-white"
-                      >
-                        {ESTADOS_CLINICOS_ALERGIA.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="block space-y-1">
-                      <span className="text-[10px] font-bold text-gray-500 uppercase">Observaciones</span>
-                      <input
-                        type="text"
-                        value={alergia.observaciones}
-                        disabled={readOnly || disabled}
-                        onChange={(e) =>
-                          actualizarItem(alergia.catalogoId, { observaciones: e.target.value })
-                        }
-                        placeholder="Notas clínicas"
-                        className="w-full rounded-lg border border-rose-100 px-2 py-2 text-sm bg-white"
+                {puedeAgregarMas ? (
+                  <button
+                    type="button"
+                    onClick={() => eliminar(alergia.catalogoId)}
+                    className="text-rose-500 hover:text-rose-700 p-1 shrink-0"
+                    title="Quitar"
+                    aria-label={`Quitar ${alergia.nombre}`}
+                  >
+                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
                       />
-                    </label>
-                  </div>
+                    </svg>
+                  </button>
                 ) : null}
               </div>
-            );
-          })}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-[10px] font-bold text-gray-500 uppercase">Severidad</span>
+                  <select
+                    value={alergia.severidad}
+                    disabled={readOnly || disabled}
+                    onChange={(e) =>
+                      actualizarItem(alergia.catalogoId, {
+                        severidad: e.target.value as AlergiaPacienteItem['severidad'],
+                      })
+                    }
+                    className="w-full rounded-lg border border-rose-100 px-2 py-2 text-sm bg-white"
+                  >
+                    {SEVERIDADES_ALERGIA.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[10px] font-bold text-gray-500 uppercase">Estado clínico</span>
+                  <select
+                    value={alergia.estadoClinico}
+                    disabled={readOnly || disabled}
+                    onChange={(e) =>
+                      actualizarItem(alergia.catalogoId, {
+                        estadoClinico: e.target.value as AlergiaPacienteItem['estadoClinico'],
+                      })
+                    }
+                    className="w-full rounded-lg border border-rose-100 px-2 py-2 text-sm bg-white"
+                  >
+                    {ESTADOS_CLINICOS_ALERGIA.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[10px] font-bold text-gray-500 uppercase">Observaciones</span>
+                  <input
+                    type="text"
+                    value={alergia.observaciones}
+                    disabled={readOnly || disabled}
+                    onChange={(e) =>
+                      actualizarItem(alergia.catalogoId, { observaciones: e.target.value })
+                    }
+                    placeholder="Notas clínicas"
+                    className="w-full rounded-lg border border-rose-100 px-2 py-2 text-sm bg-white"
+                  />
+                </label>
+              </div>
+            </div>
+          ))}
         </div>
+      ) : !sinAlergias ? (
+        <p className="text-sm text-gray-500 rounded-lg border border-dashed border-rose-200 bg-white/60 px-3 py-2.5">
+          Aún no ha seleccionado alergias para esta consulta. Use <strong>+ Incluir</strong> del expediente o
+          agregue del catálogo.
+        </p>
       ) : null}
 
       {puedeAgregarMas ? (
         <div className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-rose-600">
-            Agregar alergia del catálogo
+            Agregar otra alergia del catálogo
           </p>
           <div className="flex flex-col sm:flex-row gap-2">
             <div className="relative flex-1">
@@ -467,7 +479,7 @@ export function AlergiasPacienteSection({
 
             <button
               type="button"
-              onClick={agregar}
+              onClick={agregarDelCatalogo}
               disabled={!seleccionado || bloqueado}
               className="shrink-0 rounded-xl bg-rose-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
@@ -480,7 +492,7 @@ export function AlergiasPacienteSection({
       {error && !usandoDefault ? <p className="text-xs text-amber-800">{error}</p> : null}
       {usandoDefault ? (
         <p className="text-xs text-gray-600">
-          Catálogo de referencia local. Las alergias elegidas se guardan en la consulta del paciente.
+          Catálogo de referencia local. Solo las alergias que agregue aquí figurarán en esta consulta.
         </p>
       ) : null}
     </div>

@@ -50,6 +50,234 @@ body {
   background: #F5F7F6;
 }
 
+/* Login: estilos base (no dependen solo de utilidades Tailwind) */
+.login-page {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 2.5rem 1rem;
+  background: linear-gradient(135deg, #eef5f0 0%, #f4f7f5 45%, #ecfdf5 100%);
+}
+
+.login-page__main {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  max-width: 32rem;
+  text-align: center;
+}
+
+.login-page__card {
+  border-radius: 1.5rem;
+  border: 1px solid rgba(187, 247, 208, 0.8);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 25px 50px -12px rgba(6, 78, 59, 0.12);
+  padding: 2.75rem 2rem;
+}
+
+.login-page__logos {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  margin-bottom: 1.75rem;
+}
+
+.login-page__logo-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fff;
+  box-shadow: 0 10px 15px -3px rgba(6, 78, 59, 0.08);
+  flex-shrink: 0;
+}
+
+.login-page__logo-box--muni {
+  width: 5.5rem;
+  height: 5.5rem;
+  border-radius: 1rem;
+  padding: 0.5rem;
+}
+
+.login-page__logo-box--molirie {
+  width: 4.75rem;
+  height: 4.75rem;
+  border-radius: 9999px;
+  padding: 0.5rem;
+}
+
+.login-page__logo-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.login-page__side {
+  display: none;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.login-page__side--left {
+  left: max(1.5rem, 5vw);
+}
+
+.login-page__side--right {
+  right: max(1.5rem, 5vw);
+}
+
+@media (min-width: 1280px) {
+  .login-page__side {
+    display: block;
+  }
+
+  .login-page__logos--mobile {
+    display: none;
+  }
+}
+
+@media (max-width: 1279px) {
+  .login-page__logos--mobile {
+    display: flex;
+  }
+}
+
+.login-page__title {
+  font-size: clamp(2rem, 5vw, 2.75rem);
+  font-weight: 800;
+  line-height: 1.15;
+  color: #166534;
+  margin: 0 0 0.5rem;
+}
+
+.login-page__subtitle {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #4b5563;
+  margin: 0;
+}
+
+.login-page__foco {
+  font-size: 0.75rem;
+  color: #9ca3af;
+  margin: 0.25rem 0 0;
+}
+
+.login-page__btn {
+  display: block;
+  width: 100%;
+  max-width: 18rem;
+  margin: 1.5rem auto 0;
+  padding: 1rem 2rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  background: #16a34a;
+  border: none;
+  border-radius: 1rem;
+  cursor: pointer;
+  box-shadow: 0 10px 15px -3px rgba(22, 163, 74, 0.35);
+}
+
+.login-page__btn:hover:not(:disabled) {
+  background: #15803d;
+}
+
+.login-page__btn:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.login-page__btn--secondary {
+  margin-top: 0.75rem;
+  background: #fff;
+  color: #166534;
+  border: 1px solid #86efac;
+  box-shadow: none;
+}
+
+.login-page__btn--secondary:hover:not(:disabled) {
+  background: #f0fdf4;
+}
+
+.login-page__header {
+  margin-bottom: 1.75rem;
+}
+
+.login-page__form {
+  text-align: left;
+}
+
+.login-page__label {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #374151;
+  margin-bottom: 1rem;
+}
+
+.login-page__input {
+  display: block;
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.65rem 0.85rem;
+  font-size: 0.9375rem;
+  border: 1px solid #d1d5db;
+  border-radius: 0.75rem;
+  background: #f9fafb;
+  color: #111827;
+  box-sizing: border-box;
+}
+
+.login-page__input:focus {
+  outline: none;
+  border-color: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
+  background: #fff;
+}
+
+.login-page__input:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.login-page__alert {
+  margin-bottom: 1rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.75rem;
+  font-size: 0.8125rem;
+  text-align: left;
+}
+
+.login-page__alert--error {
+  color: #b91c1c;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+}
+
+.login-page__hint {
+  margin: 1rem 0 0;
+  font-size: 0.75rem;
+  color: #6b7280;
+  text-align: center;
+  line-height: 1.4;
+}
+
+.login-page__footer {
+  margin: 1.75rem 0 0;
+  font-size: 0.6875rem;
+  color: #9ca3af;
+  text-align: center;
+}
+
 /* ========================================
    DASHBOARD UI (GLOBAL STYLE UPGRADE)
    ======================================== */
@@ -510,4 +738,52 @@ body {
   .animate-page-enter {
     animation: none !important;
   }
+}
+
+/* ========================================
+   TEXTO ENRIQUECIDO (diagnósticos)
+   ======================================== */
+
+.rich-text-editor__area:empty::before {
+  content: attr(data-placeholder);
+  color: #9ca3af;
+  pointer-events: none;
+}
+
+.rich-text-content p {
+  margin: 0 0 0.5em;
+}
+
+.rich-text-content p:last-child {
+  margin-bottom: 0;
+}
+
+.rich-text-content ul {
+  list-style: disc;
+  margin: 0.25em 0 0.5em;
+  padding-left: 1.35rem;
+}
+
+.rich-text-content ol {
+  list-style: decimal;
+  margin: 0.25em 0 0.5em;
+  padding-left: 1.35rem;
+}
+
+.rich-text-content li {
+  margin: 0.15em 0;
+}
+
+.rich-text-content strong,
+.rich-text-content b {
+  font-weight: 700;
+}
+
+.rich-text-content em,
+.rich-text-content i {
+  font-style: italic;
+}
+
+.rich-text-content u {
+  text-decoration: underline;
 }

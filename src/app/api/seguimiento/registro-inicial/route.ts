@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { extractRegistroPorDni } from '@/lib/registroSeguimientoBd';
 import { getRegistroSeguimientoProxyBases } from '@/lib/registroSeguimientoProxy';
 
@@ -48,9 +49,7 @@ export async function GET(req: Request) {
         lastStatus = 502;
         lastBody = {
           message: 'No se pudo conectar con el servicio de consulta (legacy)',
-          ...(process.env.NODE_ENV === 'development' && {
-            detail: err instanceof Error ? err.message : String(err),
-          }),
+          ...devErrorSpread(err),
         };
       }
     }

@@ -1,18 +1,20 @@
 import type { EspecialidadItem } from '@/lib/especialidadApi';
 
-/** Catálogo de referencia cuando el backend no responde o devuelve lista vacía. */
-/** IDs alineados a la tabla `especialidad` del seed Nest (1–10). */
+/**
+ * Catálogo MoliTerapias cuando el backend no responde o devuelve lista vacía.
+ * Alineado a las áreas del centro (lenguaje, TO, conducta, aprendizaje, emocional, estimulación temprana).
+ */
 export const CATALOGO_ESPECIALIDAD_DEFAULT: EspecialidadItem[] = [
-  { id: '1', nombre: 'Cardiología', codigo: 'CAR', activo: true },
-  { id: '2', nombre: 'Dermatología', codigo: 'DER', activo: true },
-  { id: '3', nombre: 'Endocrinología', codigo: 'END', activo: true },
-  { id: '4', nombre: 'Gastroenterología', codigo: 'GAS', activo: true },
-  { id: '5', nombre: 'Geriatría', codigo: 'GER', activo: true },
-  { id: '6', nombre: 'Hematología', codigo: 'HEM', activo: true },
-  { id: '7', nombre: 'Neurología', codigo: 'NEU', activo: true },
-  { id: '8', nombre: 'Oftalmología', codigo: 'OFT', activo: true },
-  { id: '9', nombre: 'Oncología', codigo: 'ONC', activo: true },
-  { id: '10', nombre: 'Pediatría', codigo: 'PED', activo: true },
+  { id: '1', nombre: 'Fonoaudiología', codigo: 'FON', activo: true },
+  { id: '2', nombre: 'Terapia de lenguaje', codigo: 'LEN', activo: true },
+  { id: '3', nombre: 'Terapia ocupacional', codigo: 'TO', activo: true },
+  { id: '4', nombre: 'Psicología infantil', codigo: 'PSI', activo: true },
+  { id: '5', nombre: 'Psicopedagogía', codigo: 'PPE', activo: true },
+  { id: '6', nombre: 'Terapia ABA / Conducta', codigo: 'ABA', activo: true },
+  { id: '7', nombre: 'Neuropsicología', codigo: 'NEU', activo: true },
+  { id: '8', nombre: 'Estimulación temprana', codigo: 'ET', activo: true },
+  { id: '9', nombre: 'Regulación emocional', codigo: 'REG', activo: true },
+  { id: '10', nombre: 'Neurodesarrollo', codigo: 'ND', activo: true },
 ];
 
 export function fusionarEspecialidadesConDefault(items: EspecialidadItem[]): EspecialidadItem[] {

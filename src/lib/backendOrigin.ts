@@ -84,6 +84,13 @@ export function getBackendCatalogoAlergiaBase(): string {
   return `${getBackendOrigin()}/${segment}`;
 }
 
+/** Contactos de emergencia / apoderado (`/contacto`). */
+export function getBackendContactoBase(): string {
+  const raw = process.env.BACKEND_CONTACTO_PATH?.trim();
+  const segment = (raw || 'contacto').replace(/^\/+|\/+$/g, '');
+  return `${getBackendOrigin()}/${segment}`;
+}
+
 /** Catálogo de medicamentos (`/medicamento`). */
 export function getBackendMedicamentoBase(): string {
   const raw = process.env.BACKEND_MEDICAMENTO_PATH?.trim();

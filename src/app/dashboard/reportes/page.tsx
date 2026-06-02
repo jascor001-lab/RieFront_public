@@ -4,7 +4,15 @@
 import { useMemo, useState } from 'react';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useCitasStore } from '@/store/useCitasStore';
-import { parseFechaDDMMYYYY, fechaHoyPeru, type Cita } from '@/data/citasMock';
+import { useDashboardSync } from '@/hooks/useDashboardSync';
+import { fechaHoyPeru, type Cita } from '@/data/citasMock';
+import {
+  claveMes,
+  estaEnPeriodo,
+  parseFechaActividad,
+  parseFechaHoraCita,
+  parseFechaHoraSeguimiento,
+} from '@/lib/fechasReporte';
 
 /* ------------------------------------------------------------------ */
 /* Tipos                                                              */
@@ -36,7 +44,7 @@ const MESES_ES = [
 ];
 
 function clave(year: number, month: number): string {
-  return `${year}-${String(month + 1).padStart(2, '0')}`;
+  return claveMes(new Date(year, month, 1));
 }
 
 function formatearFechaCorta(d: Date): string {
@@ -83,6 +91,8 @@ const tipoIcons: Record<TipoReporte | 'Todos', string> = {
 /* ------------------------------------------------------------------ */
 
 export default function ReportesPage() {
+  useDashboardSync();
+
   const historias = useHistoriasStore((s) => s.historias);
   const seguimientos = useHistoriasStore((s) => s.seguimientos);
   const citas = useCitasStore((s) => s.citas);
@@ -92,28 +102,31 @@ export default function ReportesPage() {
 
   const hoy = useMemo(() => fechaHoyPeru(), []);
 
-  /* ---------- Calendario base: meses con actividad real ---------- */
+  /* ---------- Meses con actividad según ingreso y eventos reales ---------- */
   const mesesConActividad = useMemo(() => {
     const set = new Set<string>();
     const registrar = (d: Date | null) => {
       if (!d) return;
       set.add(clave(d.getFullYear(), d.getMonth()));
     };
+
     for (const h of historias) {
-      registrar(parseFechaDDMMYYYY(h.fechaIngreso));
-      registrar(parseFechaDDMMYYYY(h.ultimaActualizacion));
-    }
-    for (const c of citas) {
-      registrar(parseFechaDDMMYYYY(c.fecha));
-    }
-    for (const s of seguimientos) {
-      const d = new Date(s.fechaHora);
-      if (!Number.isNaN(d.getTime())) {
-        registrar(new Date(d.getFullYear(), d.getMonth(), 1));
+      registrar(parseFechaActividad(h.fechaIngreso));
+      const ingreso = parseFechaActividad(h.fechaIngreso);
+      const actualizacion = parseFechaActividad(h.ultimaActualizacion);
+      if (
+        actualizacion &&
+        (!ingreso || clave(actualizacion.getFullYear(), actualizacion.getMonth()) !== clave(ingreso.getFullYear(), ingreso.getMonth()))
+      ) {
+        registrar(actualizacion);
       }
     }
-    // Garantiza que el mes actual aparezca aunque aún no tenga datos.
-    registrar(new Date(hoy.getFullYear(), hoy.getMonth(), 1));
+    for (const c of citas) {
+      registrar(parseFechaHoraCita(c) ?? parseFechaActividad(c.fecha));
+    }
+    for (const s of seguimientos) {
+      registrar(parseFechaHoraSeguimiento(s.fechaHora));
+    }
 
     return Array.from(set)
       .map((k) => {
@@ -121,7 +134,7 @@ export default function ReportesPage() {
         return { year: Number(yStr), month: Number(mStr) - 1 };
       })
       .sort((a, b) => b.year - a.year || b.month - a.month);
-  }, [historias, seguimientos, citas, hoy]);
+  }, [historias, seguimientos, citas]);
 
   /* ---------- Cálculos por mes ---------- */
   const metricasPorMes = useMemo(() => {
@@ -130,10 +143,10 @@ export default function ReportesPage() {
       {
         citas: Cita[];
         citasCompletadas: number;
-        citasConfirmadas: number;
         citasPendientes: number;
         citasCanceladas: number;
         pacientesAtendidos: Set<string>;
+        pacientesIngresados: Set<string>;
         historiasCreadas: number;
         historiasActualizadas: number;
         historiasCerradas: number;
@@ -149,10 +162,10 @@ export default function ReportesPage() {
         entry = {
           citas: [],
           citasCompletadas: 0,
-          citasConfirmadas: 0,
           citasPendientes: 0,
           citasCanceladas: 0,
           pacientesAtendidos: new Set(),
+          pacientesIngresados: new Set(),
           historiasCreadas: 0,
           historiasActualizadas: 0,
           historiasCerradas: 0,
@@ -165,17 +178,15 @@ export default function ReportesPage() {
     };
 
     for (const c of citas) {
-      const f = parseFechaDDMMYYYY(c.fecha);
+      const f = parseFechaHoraCita(c) ?? parseFechaActividad(c.fecha);
       if (!f) continue;
       const b = bucket(f.getFullYear(), f.getMonth());
       b.citas.push(c);
-      b.doctoresActivos.add(c.terapeuta);
-      if (c.estado === 'Completada') {
+      if (c.terapeuta && c.terapeuta !== 'Sin asignar') b.doctoresActivos.add(c.terapeuta);
+      if (c.estado === 'Atendida') {
         b.citasCompletadas += 1;
-        b.pacientesAtendidos.add(c.paciente);
-      } else if (c.estado === 'Confirmada') {
-        b.citasConfirmadas += 1;
-      } else if (c.estado === 'Pendiente') {
+        b.pacientesAtendidos.add(c.dni || c.paciente);
+      } else if (c.estado === 'Programada') {
         b.citasPendientes += 1;
       } else if (c.estado === 'Cancelada') {
         b.citasCanceladas += 1;
@@ -183,28 +194,31 @@ export default function ReportesPage() {
     }
 
     for (const h of historias) {
-      const ingreso = parseFechaDDMMYYYY(h.fechaIngreso);
-      if (ingreso) bucket(ingreso.getFullYear(), ingreso.getMonth()).historiasCreadas += 1;
-
-      const update = parseFechaDDMMYYYY(h.ultimaActualizacion);
-      if (update) {
-        const b = bucket(update.getFullYear(), update.getMonth());
-        b.historiasActualizadas += 1;
-        if (h.estado === 'Cerrada') b.historiasCerradas += 1;
+      const ingreso = parseFechaActividad(h.fechaIngreso);
+      if (ingreso) {
+        const b = bucket(ingreso.getFullYear(), ingreso.getMonth());
+        b.historiasCreadas += 1;
+        b.pacientesIngresados.add(h.dni || h.paciente);
+        if (h.terapeuta && h.terapeuta !== 'Sin asignar') b.doctoresActivos.add(h.terapeuta);
       }
 
-      if (h.terapeuta) {
-        // No tenemos fecha del seguimiento por doctor en el store base,
-        // así que sumamos al mes de su última actualización.
-        if (update) {
-          bucket(update.getFullYear(), update.getMonth()).doctoresActivos.add(h.terapeuta);
+      const update = parseFechaActividad(h.ultimaActualizacion);
+      if (update) {
+        const b = bucket(update.getFullYear(), update.getMonth());
+        if (
+          !ingreso ||
+          clave(update.getFullYear(), update.getMonth()) !== clave(ingreso.getFullYear(), ingreso.getMonth())
+        ) {
+          b.historiasActualizadas += 1;
         }
+        if (h.estado === 'Cerrada') b.historiasCerradas += 1;
+        if (h.terapeuta && h.terapeuta !== 'Sin asignar') b.doctoresActivos.add(h.terapeuta);
       }
     }
 
     for (const s of seguimientos) {
-      const d = new Date(s.fechaHora);
-      if (Number.isNaN(d.getTime())) continue;
+      const d = parseFechaHoraSeguimiento(s.fechaHora);
+      if (!d) continue;
       const b = bucket(d.getFullYear(), d.getMonth());
       b.seguimientosCount += 1;
       if (s.medico) b.doctoresActivos.add(s.medico);
@@ -215,35 +229,40 @@ export default function ReportesPage() {
 
   /* ---------- Helper: agregado en un rango (para trimestrales) ---------- */
   const metricasEnRango = (inicio: Date, fin: Date) => {
-    const dentro = (d: Date) => d >= inicio && d <= fin;
     let citasTotales = 0;
     let citasCompletadas = 0;
     let citasCanceladas = 0;
     const pacientesAtendidos = new Set<string>();
+    const pacientesIngresados = new Set<string>();
     let historiasCreadas = 0;
     let historiasCerradas = 0;
     let seguimientosCount = 0;
 
     for (const c of citas) {
-      const f = parseFechaDDMMYYYY(c.fecha);
-      if (!f || !dentro(f)) continue;
+      const f = parseFechaHoraCita(c) ?? parseFechaActividad(c.fecha);
+      if (!f || !estaEnPeriodo(f, inicio, fin)) continue;
       citasTotales += 1;
-      if (c.estado === 'Completada') {
+      if (c.estado === 'Atendida') {
         citasCompletadas += 1;
-        pacientesAtendidos.add(c.paciente);
+        pacientesAtendidos.add(c.dni || c.paciente);
       }
       if (c.estado === 'Cancelada') citasCanceladas += 1;
     }
     for (const h of historias) {
-      const ingreso = parseFechaDDMMYYYY(h.fechaIngreso);
-      if (ingreso && dentro(ingreso)) historiasCreadas += 1;
-      const update = parseFechaDDMMYYYY(h.ultimaActualizacion);
-      if (update && dentro(update) && h.estado === 'Cerrada') historiasCerradas += 1;
+      const ingreso = parseFechaActividad(h.fechaIngreso);
+      if (ingreso && estaEnPeriodo(ingreso, inicio, fin)) {
+        historiasCreadas += 1;
+        pacientesIngresados.add(h.dni || h.paciente);
+      }
+      const update = parseFechaActividad(h.ultimaActualizacion);
+      if (update && estaEnPeriodo(update, inicio, fin) && h.estado === 'Cerrada') {
+        historiasCerradas += 1;
+      }
     }
     for (const s of seguimientos) {
-      const d = new Date(s.fechaHora);
-      if (Number.isNaN(d.getTime())) continue;
-      if (dentro(d)) seguimientosCount += 1;
+      const d = parseFechaHoraSeguimiento(s.fechaHora);
+      if (!d || !estaEnPeriodo(d, inicio, fin)) continue;
+      seguimientosCount += 1;
     }
 
     return {
@@ -251,6 +270,7 @@ export default function ReportesPage() {
       citasCompletadas,
       citasCanceladas,
       pacientesAtendidos,
+      pacientesIngresados,
       historiasCreadas,
       historiasCerradas,
       seguimientosCount,
@@ -266,30 +286,26 @@ export default function ReportesPage() {
       const { inicio, fin } = rangoMes(year, month);
       const m = metricasPorMes.get(clave(year, month));
       const esMesActual = year === hoy.getFullYear() && month === hoy.getMonth();
-      const esFuturo = inicio > hoy;
+      const mesEnCurso = esMesActual && fin >= hoy;
 
       lista.push({
         id: `mensual-${year}-${month}`,
         titulo: `Reporte mensual · ${MESES_ES[month]} ${year}`,
         tipo: 'Mensual',
-        fechaGeneracion: esFuturo
-          ? '-'
-          : esMesActual
-          ? formatearFechaCorta(hoy)
-          : formatearFechaCorta(fin),
+        fechaGeneracion: mesEnCurso ? formatearFechaCorta(hoy) : formatearFechaCorta(fin),
         generadoPor: 'Sistema',
-        estado: esFuturo ? 'En proceso' : 'Generado',
-        descripcion: `Resumen de actividad clínica de ${MESES_ES[month]} ${year}. Incluye citas, pacientes atendidos, historias clínicas y seguimientos generados.`,
+        estado: mesEnCurso ? 'En proceso' : 'Generado',
+        descripcion: `Resumen de ${MESES_ES[month]} ${year} según ingreso de pacientes, citas agendadas/atendidas y seguimientos registrados en ese período.`,
         periodoInicio: inicio,
         periodoFin: fin,
         datos: [
-          { label: 'Citas totales', value: String(m?.citas.length ?? 0) },
-          { label: 'Citas completadas', value: String(m?.citasCompletadas ?? 0) },
-          { label: 'Citas confirmadas', value: String(m?.citasConfirmadas ?? 0) },
-          { label: 'Citas pendientes', value: String(m?.citasPendientes ?? 0) },
+          { label: 'Pacientes ingresados', value: String(m?.pacientesIngresados.size ?? 0) },
+          { label: 'Citas en el período', value: String(m?.citas.length ?? 0) },
+          { label: 'Citas atendidas', value: String(m?.citasCompletadas ?? 0) },
+          { label: 'Citas programadas', value: String(m?.citasPendientes ?? 0) },
           { label: 'Citas canceladas', value: String(m?.citasCanceladas ?? 0) },
-          { label: 'Pacientes atendidos', value: String(m?.pacientesAtendidos.size ?? 0) },
-          { label: 'Historias creadas', value: String(m?.historiasCreadas ?? 0) },
+          { label: 'Pacientes atendidos (citas)', value: String(m?.pacientesAtendidos.size ?? 0) },
+          { label: 'Historias abiertas en el mes', value: String(m?.historiasCreadas ?? 0) },
           { label: 'Historias actualizadas', value: String(m?.historiasActualizadas ?? 0) },
           { label: 'Altas otorgadas', value: String(m?.historiasCerradas ?? 0) },
           { label: 'Seguimientos registrados', value: String(m?.seguimientosCount ?? 0) },
@@ -311,25 +327,26 @@ export default function ReportesPage() {
         );
         if (!tieneActividad) continue;
         const m = metricasEnRango(inicio, fin);
-        const esFuturo = inicio > hoy;
+        const trimestreEnCurso = fin >= hoy && inicio <= hoy;
 
         lista.push({
           id: `trimestral-${year}-Q${q}`,
           titulo: `Reporte trimestral · Q${q} ${year}`,
           tipo: 'Trimestral',
-          fechaGeneracion: esFuturo ? '-' : formatearFechaCorta(fin > hoy ? hoy : fin),
+          fechaGeneracion: formatearFechaCorta(fin > hoy ? hoy : fin),
           generadoPor: 'Sistema',
-          estado: esFuturo ? 'En proceso' : 'Generado',
-          descripcion: `Consolidado de actividad del trimestre Q${q} ${year} (${MESES_ES[(q - 1) * 3]} - ${MESES_ES[(q - 1) * 3 + 2]}). Incluye tendencias y métricas agregadas.`,
+          estado: trimestreEnCurso ? 'En proceso' : 'Generado',
+          descripcion: `Consolidado Q${q} ${year} (${MESES_ES[(q - 1) * 3]} – ${MESES_ES[(q - 1) * 3 + 2]}) según fechas reales de ingreso, citas y seguimientos.`,
           periodoInicio: inicio,
           periodoFin: fin,
           datos: [
-            { label: 'Citas totales del trimestre', value: String(m.citasTotales) },
-            { label: 'Citas completadas', value: String(m.citasCompletadas) },
+            { label: 'Pacientes ingresados', value: String(m.pacientesIngresados.size) },
+            { label: 'Citas en el trimestre', value: String(m.citasTotales) },
+            { label: 'Citas atendidas', value: String(m.citasCompletadas) },
             { label: 'Tasa de asistencia', value: porcentaje(m.citasCompletadas, m.citasTotales) },
             { label: 'Cancelaciones', value: String(m.citasCanceladas) },
-            { label: 'Pacientes atendidos', value: String(m.pacientesAtendidos.size) },
-            { label: 'Nuevos ingresos', value: String(m.historiasCreadas) },
+            { label: 'Pacientes atendidos (citas)', value: String(m.pacientesAtendidos.size) },
+            { label: 'Nuevos ingresos (historias)', value: String(m.historiasCreadas) },
             { label: 'Altas clínicas', value: String(m.historiasCerradas) },
             { label: 'Seguimientos registrados', value: String(m.seguimientosCount) },
           ],
@@ -341,7 +358,7 @@ export default function ReportesPage() {
     for (const { year, month } of mesesConActividad) {
       const { inicio, fin } = rangoMes(year, month);
       const m = metricasPorMes.get(clave(year, month));
-      const esFuturo = inicio > hoy;
+      const mesEnCurso = fin >= hoy && inicio <= hoy;
       const diasEnMes = fin.getDate();
       const citasTotales = m?.citas.length ?? 0;
       const completadas = m?.citasCompletadas ?? 0;
@@ -352,20 +369,21 @@ export default function ReportesPage() {
         id: `indicadores-${year}-${month}`,
         titulo: `Indicadores de rendimiento · ${MESES_ES[month]} ${year}`,
         tipo: 'Indicadores',
-        fechaGeneracion: esFuturo ? '-' : formatearFechaCorta(fin > hoy ? hoy : fin),
+        fechaGeneracion: formatearFechaCorta(fin > hoy ? hoy : fin),
         generadoPor: 'Sistema',
-        estado: esFuturo ? 'En proceso' : 'Generado',
-        descripcion: `Indicadores clave de rendimiento (KPIs) del centro para ${MESES_ES[month]} ${year}.`,
+        estado: mesEnCurso ? 'En proceso' : 'Generado',
+        descripcion: `KPIs de ${MESES_ES[month]} ${year} calculados con las fechas de ingreso y atención registradas en el sistema.`,
         periodoInicio: inicio,
         periodoFin: fin,
         datos: [
+          { label: 'Pacientes ingresados', value: String(m?.pacientesIngresados.size ?? 0) },
           { label: 'Ocupación estimada', value: ocupacion },
           { label: 'Tasa de asistencia', value: porcentaje(completadas, citasTotales) },
           { label: 'Citas canceladas', value: porcentaje(canceladas, citasTotales) },
           { label: 'Citas atendidas', value: String(completadas) },
           { label: 'Seguimientos generados', value: String(m?.seguimientosCount ?? 0) },
           { label: 'Doctores/Especialistas activos', value: String(m?.doctoresActivos.size ?? 0) },
-          { label: 'Pacientes atendidos', value: String(m?.pacientesAtendidos.size ?? 0) },
+          { label: 'Pacientes atendidos (citas)', value: String(m?.pacientesAtendidos.size ?? 0) },
         ],
       });
     }
@@ -430,8 +448,8 @@ export default function ReportesPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Reportes</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Los reportes se generan automáticamente a partir de las historias clínicas, citas y seguimientos registrados.
-            Se actualizan cada vez que ingresas información nueva al sistema.
+            Los reportes se agrupan por el mes y trimestre en que los pacientes ingresan y reciben atención
+            (fecha de admisión, citas y seguimientos). Solo aparecen períodos con actividad registrada.
           </p>
         </div>
       </div>

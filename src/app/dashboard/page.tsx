@@ -16,10 +16,9 @@ import {
 } from '@/data/citasMock';
 
 const estadoStyles: Record<string, string> = {
-  Confirmada: 'bg-green-100 text-green-700',
-  Pendiente: 'bg-yellow-100 text-yellow-700',
+  Programada: 'bg-yellow-100 text-yellow-700',
+  Atendida: 'bg-blue-100 text-blue-700',
   Cancelada: 'bg-red-100 text-red-700',
-  Completada: 'bg-blue-100 text-blue-700',
 };
 
 const ESTILO_ACTIVIDAD: Record<string, string> = {
@@ -68,7 +67,7 @@ function tiempoRelativo(fecha: Date): string {
 }
 
 export default function DashboardPage() {
-  useDashboardSync();
+  const { errorSync, refrescar, cargando } = useDashboardSync();
   const user = useAuthStore((state) => state.user);
   const citas = useCitasStore((state) => state.citas);
   const historias = useHistoriasStore((state) => state.historias);
@@ -186,7 +185,7 @@ export default function DashboardPage() {
       const f = parseFechaDDMMYYYY(c.fecha);
       return f && f >= inicioDeSemana;
     });
-    const completadas = citasEstaSemana.filter((c) => c.estado === 'Completada').length;
+    const completadas = citasEstaSemana.filter((c) => c.estado === 'Atendida').length;
     const totalSemana = citasEstaSemana.length || 1;
 
     const historiasActualizadas = historiasVisibles.filter((h) => {
@@ -256,6 +255,20 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {errorSync ? (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 flex flex-wrap items-center justify-between gap-3">
+          <p>{errorSync}</p>
+          <button
+            type="button"
+            onClick={() => void refrescar()}
+            disabled={cargando}
+            className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-medium hover:bg-red-50 disabled:opacity-60"
+          >
+            {cargando ? 'Actualizando…' : 'Reintentar'}
+          </button>
+        </div>
+      ) : null}
+
       {/* Welcome Header */}
       <div className="bg-gradient-to-r from-green-700 to-green-600 rounded-2xl p-6 text-white shadow-lg">
         <h1 className="text-2xl font-bold">{saludoSegunHora()}, {firstName} 👋</h1>
@@ -418,7 +431,7 @@ export default function DashboardPage() {
             <div className="space-y-3">
               {[
                 {
-                  label: 'Citas completadas',
+                  label: 'Citas atendidas',
                   value: `${resumenSemanal.citasCompletadas.hechas}/${resumenSemanal.citasCompletadas.total}`,
                   pct: resumenSemanal.citasCompletadas.pct,
                   color: 'bg-green-500',

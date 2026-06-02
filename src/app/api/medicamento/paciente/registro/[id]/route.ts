@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendMedicamentoBase } from '@/lib/backendOrigin';
 
 type RouteParams = { params: Promise<{ id: string }> };
@@ -44,9 +45,7 @@ export async function DELETE(_req: Request, { params }: RouteParams) {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo eliminar el registro de medicamento',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

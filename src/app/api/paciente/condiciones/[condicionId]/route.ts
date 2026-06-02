@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendPacienteBase } from '@/lib/backendOrigin';
 
 type RouteParams = { params: Promise<{ condicionId: string }> };
@@ -44,9 +45,7 @@ async function proxy(
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de condiciones del paciente',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

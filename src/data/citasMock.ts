@@ -1,8 +1,22 @@
 /** Tipos y utilidades de fechas para el módulo de citas. */
 
 import type { CitaPrioridad } from '@/lib/citaPrioridad';
+import { normalizarFechaIso } from '@/lib/fechaPeru';
 
-export type CitaEstado = 'Confirmada' | 'Pendiente' | 'Cancelada' | 'Completada';
+/** Situación de la cita en UI (columna/filtro «Prioridad»: Programada, Atendida, Cancelada). */
+export type CitaEstado = 'Programada' | 'Atendida' | 'Cancelada';
+
+export const ETIQUETA_SITUACION_CITA: Record<CitaEstado, string> = {
+  Programada: 'Programada',
+  Atendida: 'Atendida',
+  Cancelada: 'Cancelada',
+};
+
+export const ESTILO_SITUACION_CITA: Record<CitaEstado, string> = {
+  Programada: 'bg-yellow-100 text-yellow-700',
+  Atendida: 'bg-blue-100 text-blue-700',
+  Cancelada: 'bg-red-100 text-red-700',
+};
 
 export type Cita = {
   id: number;
@@ -34,11 +48,9 @@ export function fechaHoyPeruStr(): string {
 
 export function parseFechaDDMMYYYY(s: string): Date | null {
   if (!s) return null;
-  const parts = s.trim().split('/');
-  if (parts.length !== 3) return null;
-  const [dd, mm, yyyy] = parts.map((p) => Number.parseInt(p, 10));
-  if (!dd || !mm || !yyyy) return null;
-  const d = new Date(yyyy, mm - 1, dd);
+  const iso = normalizarFechaIso(s);
+  if (!iso) return null;
+  const d = new Date(`${iso}T12:00:00`);
   return Number.isFinite(d.getTime()) ? d : null;
 }
 

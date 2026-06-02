@@ -1,11 +1,14 @@
 'use client';
 
+import type { ChangeEvent } from 'react';
 import dynamic from 'next/dynamic';
 import { AnimatedTabPanel } from '@/components/ui/AnimatedTabPanel';
 import {
   usePacienteValidacionAdmision,
   type PacienteAdmisionCompletado,
 } from '@/hooks/usePacienteValidacionAdmision';
+import { ApoderadoPacienteFields } from '@/components/pacientes/ApoderadoPacienteFields';
+import { FechaInput } from '@/components/ui/FechaInput';
 import { obtenerFechaPeruHoy } from '@/lib/fechaPeru';
 import { esCodigoDni, etiquetaTipoDocumento } from '@/lib/tipoDocumento';
 
@@ -250,12 +253,14 @@ export function PacienteValidacionAdmisionWizard({
               </label>
               <label className="block space-y-1">
                 Fecha de nacimiento
-                <input
-                  type="date"
-                  max="9999-12-31"
+                <FechaInput
                   name="fechaNacimiento"
                   value={w.formData.fechaNacimiento}
-                  onChange={w.handleChange}
+                  onChange={(fechaNacimiento) =>
+                    w.handleChange({
+                      target: { name: 'fechaNacimiento', value: fechaNacimiento },
+                    } as ChangeEvent<HTMLInputElement>)
+                  }
                   className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm"
                 />
               </label>
@@ -309,12 +314,14 @@ export function PacienteValidacionAdmisionWizard({
               <label className="block space-y-1">
                 Fecha de admisión
                 <div className="flex gap-2">
-                  <input
-                    type="date"
-                    max="9999-12-31"
+                  <FechaInput
                     name="fechaAdmision"
                     value={w.formData.fechaAdmision}
-                    onChange={w.handleChange}
+                    onChange={(fechaAdmision) =>
+                      w.handleChange({
+                        target: { name: 'fechaAdmision', value: fechaAdmision },
+                      } as ChangeEvent<HTMLInputElement>)
+                    }
                     className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm"
                   />
                   <button
@@ -329,6 +336,14 @@ export function PacienteValidacionAdmisionWizard({
                 </div>
               </label>
             </fieldset>
+
+            <ApoderadoPacienteFields
+              apoderadoNombre={w.formData.apoderadoNombre}
+              apoderadoParentesco={w.formData.apoderadoParentesco}
+              celularEmergencia={w.formData.celularEmergencia}
+              onChange={w.patchApoderado}
+              onContactoMetaChange={w.setApoderadoContactoMeta}
+            />
 
             {w.saveError ? (
               <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 whitespace-pre-line">

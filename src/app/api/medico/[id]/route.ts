@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendMedicoBase } from '@/lib/backendOrigin';
 import { asignarEspecialidadAMedicoEnBackend } from '@/lib/medicoEspecialidadProxy';
 import {
@@ -57,9 +58,7 @@ async function proxyMedicoById(
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de médicos',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { extractConsultaPorPacienteId } from '@/lib/consultaBd';
 import { getBackendConsultaBase } from '@/lib/backendOrigin';
 
@@ -45,9 +46,7 @@ export async function GET(
         return NextResponse.json(
           {
             message: 'No se pudo conectar con el servicio de consultas',
-            ...(process.env.NODE_ENV === 'development' && {
-              detail: err instanceof Error ? err.message : String(err),
-            }),
+            ...devErrorSpread(err),
           },
           { status: 502 }
         );

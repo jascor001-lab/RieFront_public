@@ -15,10 +15,15 @@ export function useHistoriasSync() {
     setErrorSync('');
     try {
       const actuales = useHistoriasStore.getState().historias;
-      const merged = await cargarHistoriasDesdeBackend(actuales);
+      const { historias: merged, errorSync: errApi } =
+        await cargarHistoriasDesdeBackend(actuales);
       setHistorias(merged);
-      if (merged.length === 0) {
-        setErrorSync('No hay pacientes registrados aún. Regístrelos en Pacientes → Agregar nuevo paciente.');
+      if (errApi) {
+        setErrorSync(errApi);
+      } else if (merged.length === 0) {
+        setErrorSync(
+          'No hay pacientes registrados aún. Regístrelos en Pacientes → Agregar nuevo paciente.'
+        );
       }
     } catch {
       setErrorSync('No se pudo cargar el listado de pacientes desde el servidor.');

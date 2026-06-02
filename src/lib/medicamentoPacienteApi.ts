@@ -8,6 +8,10 @@
 import { parseCatalogoMedicamentoApi, type CatalogoMedicamentoItem } from '@/lib/catalogoMedicamentoApi';
 import { formatBackendErrorMessage } from '@/lib/backendSync';
 import type { MedicamentoPacienteItem } from '@/lib/medicamentoPacienteBd';
+import {
+  buildPayloadMedicamentoPaciente,
+  type CamposPrescripcionMedicamento,
+} from '@/lib/medicamentoPrescripcion';
 
 const API_CATALOGO = '/api/medicamento';
 const API_PACIENTE = '/api/medicamento/paciente';
@@ -26,8 +30,13 @@ export type MedicamentoPacienteRegistroApi = {
 export type CreateMedicamentoPacientePayload = {
   paciente_id: string;
   medicamento_id: string;
+  consulta_id?: string;
+  medico_id?: string;
   dosis?: string;
   frecuencia?: string;
+  via?: string;
+  fecha_inicio?: string;
+  fecha_fin?: string;
   observaciones?: string;
   activo?: boolean;
 };
@@ -51,13 +60,19 @@ export function parseMedicamentosPacienteApi(raw: unknown): MedicamentoPacienteI
           ? (row.medicamento as Record<string, unknown>)
           : null;
       const catalogoId = str(row.medicamento_id ?? medObj?.id);
-      const nombre = str(medObj?.nombre ?? row.nombre);
+      const nombre = str(
+        medObj?.nombre ?? medObj?.nombre_medi ?? row.nombre ?? row.nombre_medi
+      );
       return {
         registroId: str(row.id),
         catalogoId,
         nombre: nombre || catalogoId,
+        consultaId: str(row.consulta_id ?? row.consultaId) || undefined,
         dosis: str(row.dosis) || undefined,
         frecuencia: str(row.frecuencia) || undefined,
+        via: str(row.via) || undefined,
+        fechaInicio: str(row.fecha_inicio ?? row.fechaInicio) || undefined,
+        fechaFin: str(row.fecha_fin ?? row.fechaFin) || undefined,
         observaciones: str(row.observaciones ?? medObj?.descripcion) || undefined,
       };
     })
@@ -100,7 +115,7 @@ export async function registrarMedicamentoPacienteEnBd(
   if (!pid) {
     throw new Error('paciente_id es obligatorio para registrar el medicamento.');
   }
-  const res = await fetch(`${API_PACIENTE}/${encodeURIComponent(pid)}`, {
+  const res = await fetch(API_PACIENTE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -183,4 +198,34 @@ export async function cargarMedicamentosPacienteDesdeBd(
 /** Registro ya guardado en Nest (tiene `registroId`). */
 export function esMedicamentoPersistidoEnPaciente(item: MedicamentoPacienteItem): boolean {
   return !!item.registroId?.trim();
+}
+
+/** Vincula un medicamento del catálogo al paciente y a la consulta (POST /medicamento/paciente). */
+export async function registrarMedicamentoDesdeResultado(
+  pacienteId: string,
+  consultaId: string,
+  campos: CamposPrescripcionMedicamento
+): Promise<void> {
+  if (!campos.medicamentoId.trim() || !pacienteId.trim()) return;
+  const payload = buildPayloadMedicamentoPaciente(pacienteId, consultaId, campos);
+  await registrarMedicamentoPacienteEnBd(payload);
+}
+
+export async function medicamentoPacienteParaConsulta(
+  pacienteId: string,
+  consultaId: string
+): Promise<MedicamentoPacienteItem | null> {
+  const hits = await medicamentosPacienteParaConsulta(pacienteId, consultaId);
+  return hits[0] ?? null;
+}
+
+/** Todos los medicamentos vinculados a una consulta. */
+export async function medicamentosPacienteParaConsulta(
+  pacienteId: string,
+  consultaId: string
+): Promise<MedicamentoPacienteItem[]> {
+  const cid = consultaId.trim();
+  if (!pacienteId.trim() || !cid) return [];
+  const lista = await listarMedicamentosPacienteEnBd(pacienteId);
+  return lista.filter((m) => m.consultaId === cid);
 }

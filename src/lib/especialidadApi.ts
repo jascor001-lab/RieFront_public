@@ -134,6 +134,58 @@ export function filtrarEspecialidades(
   });
 }
 
+export type CrearEspecialidadPayload = {
+  nombre: string;
+  codigo?: string;
+  activo?: boolean;
+};
+
+/** POST `/especialidad` — crear especialidad en catálogo Nest. */
+export async function crearEspecialidadEnCatalogo(
+  payload: CrearEspecialidadPayload
+): Promise<EspecialidadItem> {
+  const nombre = str(payload.nombre);
+  if (!nombre) throw new Error('Indique el nombre de la especialidad.');
+  const codigo =
+    str(payload.codigo) ||
+    nombre
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 24)
+      .toUpperCase() ||
+    'ESP';
+
+  const res = await fetch(API_ESPECIALIDAD, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      nombre,
+      codigo,
+      activo: payload.activo !== false,
+    }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(
+      formatBackendErrorMessage(body, `No se pudo crear la especialidad (código ${res.status}).`)
+    );
+  }
+  const parsed = parseEspecialidadesApi(body);
+  if (parsed[0]) return parsed[0];
+
+  const id = idDe(
+    body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {}
+  );
+  if (id) {
+    return { id, nombre, codigo, activo: payload.activo !== false };
+  }
+  throw new Error('El servidor no devolvió la especialidad creada.');
+}
+
 /** GET `/especialidad/{id}` — validar ítem del catálogo. */
 export async function obtenerEspecialidadPorId(id: string): Promise<EspecialidadItem | null> {
   const raw = String(id ?? '').trim();

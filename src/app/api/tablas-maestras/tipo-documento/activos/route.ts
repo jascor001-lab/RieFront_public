@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendTipoDocumentoUrl } from '@/lib/backendOrigin';
 
 /** Proxy GET /api/tablas-maestras/tipo-documento/activos (Nest TipoDocumentoController). */
@@ -30,9 +31,7 @@ export async function GET() {
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con tipos de documento activos',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

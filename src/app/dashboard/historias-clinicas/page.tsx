@@ -18,7 +18,15 @@ import {
   sincronizarTiposDocumentoEnHistorias,
 } from '@/lib/tipoDocumento';
 import { useHistoriasSync } from '@/hooks/useHistoriasSync';
-import { extractFilasApi, nombrePacienteDesdeFila } from '@/lib/backendSync';
+import { extractFilasApi } from '@/lib/backendSync';
+import {
+  MODULOS_EXPEDIENTE,
+  type ModuloExpedienteKey,
+  textoModuloExpediente,
+  expedienteDesdeHistoria,
+} from '@/lib/expedienteTerapeutico';
+import { EXPEDIENTE_DESCRIPCION } from '@/lib/terminologiaMoliRie';
+import { formatearFechaDdMmYyyy, normalizarFechaIso } from '@/lib/fechaPeru';
 
 const estadoStyles: Record<string, string> = {
   Activa: 'bg-green-100 text-green-700',
@@ -28,14 +36,13 @@ const estadoStyles: Record<string, string> = {
 
 function parseFechaIngresoMs(dateStr: string): number {
   if (!dateStr || typeof dateStr !== 'string') return 0;
-  const parts = dateStr.trim().split('/');
-  if (parts.length === 3) {
-    const [day, month, year] = parts;
-    const t = new Date(`${year}-${month}-${day}`).getTime();
+  const iso = normalizarFechaIso(dateStr);
+  if (iso) {
+    const t = new Date(`${iso}T12:00:00`).getTime();
     return Number.isFinite(t) ? t : 0;
   }
-  const iso = Date.parse(dateStr);
-  return Number.isFinite(iso) ? iso : 0;
+  const parsed = Date.parse(dateStr);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function inicialesPaciente(nombre: string): string {
@@ -51,7 +58,7 @@ function fechaCorta(raw: string | undefined): string {
   const s = String(raw).trim();
   if (!s) return '';
   const m = s.match(/(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
-  if (m) return `${m[1].split('-').reverse().join('/')} ${m[2]}`;
+  if (m) return `${formatearFechaDdMmYyyy(m[1])} ${m[2]}`;
   const d = new Date(s);
   if (!Number.isNaN(d.getTime())) {
     return d.toLocaleString('es-PE', {
@@ -64,27 +71,6 @@ function fechaCorta(raw: string | undefined): string {
     });
   }
   return s;
-}
-
-/** Construye un bloque de texto a partir del valor de un campo en cada evolución. */
-function construirBloquePorEvolucion(
-  evoluciones: EvolucionApiItem[],
-  obtenerValor: (ev: EvolucionApiItem) => string
-): string {
-  if (!evoluciones.length) return '';
-  const lineas: string[] = [];
-  for (const ev of evoluciones) {
-    const valor = (obtenerValor(ev) || '').trim();
-    if (!valor) continue;
-    const codigo =
-      normalizarCodigoEvolucion(ev.id_evolucion) ??
-      normalizarCodigoEvolucion(String(ev.id ?? '')) ??
-      'EV-—';
-    const fecha = fechaCorta(ev.fecha_hora);
-    const cabecera = fecha ? `${codigo} · ${fecha}` : codigo;
-    lineas.push(`${cabecera}\n${valor}`);
-  }
-  return lineas.join('\n\n');
 }
 
 export default function HistoriasClinicasPage() {
@@ -113,7 +99,7 @@ export default function HistoriasClinicasPage() {
 
   const [filtroEstado, setFiltroEstado] = useState<string>('Todas');
   const [selectedHistoria, setSelectedHistoria] = useState<HistoriaClinica | null>(null);
-  const [tabActiva, setTabActiva] = useState('resumen');
+  const [tabActiva, setTabActiva] = useState<ModuloExpedienteKey>('datosGenerales');
 
   // Evoluciones del paciente seleccionado (desde BD vía proxy).
   const [evoluciones, setEvoluciones] = useState<EvolucionApiItem[]>([]);
@@ -133,14 +119,10 @@ export default function HistoriasClinicasPage() {
       ? historiasData
       : historiasData.filter((h) => h.estado === filtroEstado);
 
-  const tabs = [
-    { key: 'resumen', label: 'Resumen clínico' },
-    { key: 'admision', label: 'Admisión' },
-    { key: 'registro', label: 'Consulta' },
-    { key: 'diagnostico', label: 'Diagnóstico' },
-    { key: 'tratamiento', label: 'Tratamiento' },
-    { key: 'observacion', label: 'Observación' },
-  ];
+  const tabs = MODULOS_EXPEDIENTE.map((m) => ({
+    key: m.key,
+    label: `${m.num}. ${m.label}`,
+  }));
 
   useEffect(() => {
     if (!selectedHistoria?.dni?.trim()) {
@@ -351,88 +333,31 @@ export default function HistoriasClinicasPage() {
     [selectedHistoria, evoluciones, evolucionSeleccionIndex, codigoEvolucionUi]
   );
 
-  /** Contenido de cada pestaña, construido a partir de evoluciones reales + datos de la HC. */
+  /** Contenido de cada sección del expediente (formato PDF MoliRie). */
   const getTabContent = (h: HistoriaClinica) => {
-    const f = (...vals: unknown[]) => {
-      for (const v of vals) {
-        const t = String(v ?? '').trim();
-        if (t) return t;
+    const exp = expedienteDesdeHistoria(h, {
+      admision: admisionDetalle,
+      registro: registroInicialDetalle,
+    });
+    let texto = textoModuloExpediente(tabActiva, exp, h, evoluciones).trim();
+
+    if (tabActiva === 'evaluacionIntegral' && registroInicialDetalle) {
+      const signos = [
+        registroInicialDetalle.peso != null ? `Peso: ${registroInicialDetalle.peso}` : '',
+        registroInicialDetalle.talla != null ? `Talla: ${registroInicialDetalle.talla}` : '',
+        registroInicialDetalle.temperatura != null
+          ? `Temperatura: ${registroInicialDetalle.temperatura}`
+          : '',
+        registroInicialDetalle.imc != null ? `IMC: ${registroInicialDetalle.imc}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      if (signos) {
+        texto = texto ? `${texto}\n\n— Línea base (consulta) —\n${signos}` : signos;
       }
-      return '-';
-    };
-    switch (tabActiva) {
-      case 'resumen': {
-        const bloque = construirBloquePorEvolucion(
-          evoluciones,
-          (ev) => ev.sintomas || ev.subjetivo || ''
-        );
-        if (bloque) return bloque;
-        if (h.resumenClinico?.trim()) return h.resumenClinico;
-        return `Dx: ${h.diagnostico}. Dr(a): ${h.terapeuta}. Estado: ${h.estado}.`;
-      }
-      case 'admision':
-        return [
-          `Paciente: ${f(
-            admisionDetalle ? nombrePacienteDesdeFila(admisionDetalle) : '',
-            admisionDetalle?.name,
-            h.paciente
-          )}`,
-          `Documento: ${h.tipoDocumento || 'DNI'} ${f(admisionDetalle?.dni, admisionDetalle?.numero_documento, h.dni)}`,
-          `Nacimiento: ${f(admisionDetalle?.birthdate)}`,
-          `Edad: ${f(admisionDetalle?.age, h.edad)} años`,
-          `Género: ${f(admisionDetalle?.genero, h.genero)}`,
-          `Teléfono: ${f(admisionDetalle?.phone, h.telefono)}`,
-          `Correo: ${f(admisionDetalle?.email, h.email)}`,
-          `Dirección: ${f(admisionDetalle?.addres, admisionDetalle?.address, h.distrito)}`,
-          `Fecha admisión: ${f(admisionDetalle?.fecha, admisionDetalle?.fecha_admision, h.fechaIngreso)}`,
-        ].join('\n');
-      case 'registro':
-        return [
-          '— Signos vitales —',
-          `Peso: ${f(registroInicialDetalle?.peso)}`,
-          `Talla: ${f(registroInicialDetalle?.talla)}`,
-          `Temperatura: ${f(registroInicialDetalle?.temperatura)}`,
-          `IMC: ${f(registroInicialDetalle?.imc)}`,
-          '',
-          '— Antecedentes —',
-          `Motivo de consulta: ${f(registroInicialDetalle?.motivo_consulta, registroInicialDetalle?.motivoconsulta, registroInicialDetalle?.condicion_inmunologica, registroInicialDetalle?.condicioninmunologica)}`,
-          `Tipo de alergia: ${f(
-            registroInicialDetalle?.tipo_alergia,
-            Array.isArray(registroInicialDetalle?.medic_adminis_antes)
-              ? (registroInicialDetalle!.medic_adminis_antes as string[])
-                  .map(String)
-                  .find((line) => /^Tipo de alergia:/i.test(line))
-                  ?.replace(/^Tipo de alergia:\s*/i, '')
-              : ''
-          )}`,
-          `Medicamentos: ${f(
-            registroInicialDetalle?.medicamentos,
-            Array.isArray(registroInicialDetalle?.medic_adminis_antes)
-              ? (registroInicialDetalle!.medic_adminis_antes as string[]).join(', ')
-              : ''
-          )}`,
-        ].join('\n');
-      case 'diagnostico': {
-        const bloque = construirBloquePorEvolucion(
-          evoluciones,
-          (ev) => ev.diagnostico || ev.evaluacion || ''
-        );
-        return bloque || h.diagnostico || 'Sin diagnóstico registrado.';
-      }
-      case 'tratamiento': {
-        const bloque = construirBloquePorEvolucion(
-          evoluciones,
-          (ev) => ev.tratamiento || ev.plan || ''
-        );
-        return bloque || h.planTerapeutico || 'Sin tratamiento clínico registrado.';
-      }
-      case 'observacion': {
-        const bloque = construirBloquePorEvolucion(evoluciones, (ev) => ev.observaciones || '');
-        return bloque || h.evolucion || 'Sin observaciones en seguimiento clínico.';
-      }
-      default:
-        return '';
     }
+
+    return texto || 'Sin información registrada en este módulo.';
   };
 
   /** Total de visitas = cantidad de evoluciones clínicas registradas en BD. */
@@ -443,17 +368,17 @@ export default function HistoriasClinicasPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-800">Historias Clínicas</h1>
+          <h1 className="text-2xl font-bold text-gray-800">Expedientes terapéuticos</h1>
           <p className="text-sm text-gray-500 mt-1">
-            La historia clínica es el documento legal y confidencial que registra toda la información médica del paciente.
-            Incluye datos personales, motivo de consulta, antecedentes, evaluaciones, diagnósticos, tratamiento clínico y evolución.
+            El expediente terapéutico registra la evaluación, intervención y seguimiento del niño o adolescente en neurodesarrollo.
+            Incluye datos personales, motivo de la sesión, antecedentes, evaluaciones, perfil funcional, plan terapéutico y evolución.
           </p>
         </div>
         <Link
           href="/dashboard/pacientes?nuevo=1"
           className="px-5 py-2.5 bg-white border border-green-600 text-green-700 rounded-xl text-sm font-medium hover:bg-green-50 transition-colors shadow-sm shrink-0"
         >
-          + Nuevo paciente
+          + Historias Clinicas
         </Link>
       </div>
 
@@ -462,11 +387,10 @@ export default function HistoriasClinicasPage() {
         <div className="flex items-start gap-3">
           <span className="text-2xl">📋</span>
           <div>
-            <h3 className="font-semibold text-green-800 text-sm">¿Qué es una Historia Clínica?</h3>
+            <h3 className="font-semibold text-green-800 text-sm">¿Qué es un expediente terapéutico?</h3>
             <p className="text-sm text-green-700/80 mt-1">
-              Es el registro integral de la atención clínica de cada paciente. Documenta el motivo de consulta,
-              antecedentes de salud, evaluaciones realizadas, diagnóstico clínico, plan de intervención y la evolución
-              del tratamiento. Es un documento confidencial protegido por la ley de protección de datos del paciente.
+              {EXPEDIENTE_DESCRIPCION} Incluye: datos generales, evaluación integral, diagnóstico, plan de
+              intervención. Las evoluciones terapéuticas se gestionan en su pestaña del menú lateral.
             </p>
           </div>
         </div>
@@ -538,7 +462,7 @@ export default function HistoriasClinicasPage() {
                   <th className="p-4 text-left font-medium">Código</th>
                   <th className="p-4 text-left font-medium">Paciente</th>
                   <th className="p-4 text-left font-medium">Diagnóstico</th>
-                  <th className="p-4 text-left font-medium">Doctor/Especialista</th>
+                  <th className="p-4 text-left font-medium">Terapeuta</th>
                   <th className="p-4 text-left font-medium">Estado</th>
                   <th className="p-4 text-left font-medium">Actualización</th>
                 </tr>
@@ -563,7 +487,7 @@ export default function HistoriasClinicasPage() {
                     }`}
                     onClick={() => {
                       setSelectedHistoria(h);
-                      setTabActiva('resumen');
+                      setTabActiva('datosGenerales');
                     }}
                   >
                     <td className="p-4">
@@ -613,7 +537,7 @@ export default function HistoriasClinicasPage() {
                 <div className="grid grid-cols-2 gap-3 mt-4">
                   {[
                     { label: 'Ingreso', value: selectedHistoria.fechaIngreso },
-                    { label: 'Doctor/Especialista', value: selectedHistoria.terapeuta },
+                    { label: 'Terapeuta', value: selectedHistoria.terapeuta },
                     { label: 'Distrito', value: selectedHistoria.distrito },
                     {
                       label: 'Visita',
@@ -635,7 +559,7 @@ export default function HistoriasClinicasPage() {
                 <div
                   className="flex flex-wrap gap-1.5 border-b border-gray-100 bg-gradient-to-b from-gray-50/90 to-white p-2"
                   role="tablist"
-                  aria-label="Secciones de la historia clínica"
+                  aria-label="Secciones del expediente terapéutico"
                 >
                   {tabs.map((tab) => (
                     <button
@@ -658,7 +582,7 @@ export default function HistoriasClinicasPage() {
                   key={`${selectedHistoria.id}-${tabActiva}`}
                   className="dashboard-panel-enter p-5"
                 >
-                  {(cargandoEvoluciones || cargandoContextoBackend) && tabActiva !== 'resumen' ? (
+                  {(cargandoEvoluciones || cargandoContextoBackend) ? (
                     <p className="text-sm text-gray-400 italic">Cargando información clínica del backend...</p>
                   ) : (
                     <p className="min-h-[10rem] text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">
@@ -671,7 +595,7 @@ export default function HistoriasClinicasPage() {
               {/* Descarga PDF */}
               <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 space-y-3">
                 <div>
-                  <h4 className="text-sm font-semibold text-gray-800">Descargar historia clínica</h4>
+                  <h4 className="text-sm font-semibold text-gray-800">Descargar expediente</h4>
                   <p className="text-xs text-gray-500 mt-0.5">
                     PDF completo con admisión, consulta y seguimientos, o solo la observación seleccionada.
                   </p>
@@ -761,7 +685,7 @@ export default function HistoriasClinicasPage() {
               <div className="text-4xl mb-3">📋</div>
               <h3 className="font-semibold text-gray-700 mb-1">Selecciona una historia</h3>
               <p className="text-sm text-gray-400">
-                Haz clic en una historia clínica de la tabla para ver su contenido completo.
+                Haz clic en un expediente de la tabla para ver su contenido completo.
               </p>
             </div>
           )}

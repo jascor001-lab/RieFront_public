@@ -6,21 +6,28 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useCitasStore } from '@/store/useCitasStore';
 import {
-  filtrarEvolucionesPersistidasEnBd,
-  normalizarCodigoEvolucion,
-  parsearListaEvolucionApi,
-  type EvolucionApiItem,
-} from '@/lib/evolucionBd';
-import {
   consultarAdmisionPaciente,
-  datosAdmisionParaFormulario,
   extraerCodigoTipoDocDeRow,
   extraerTipoDocIdDeRow,
+  datosAdmisionParaFormulario,
   filasDesdeRespuestaListado,
+  formatearFechaNacimientoDdMmYyyy,
 } from '@/lib/tipoDocumento';
+import {
+  cargarEvaluacionPorPacienteId,
+  listarConsultasPaciente,
+  resolverPacienteIdPorDni,
+  type ConsultaPacienteItem,
+  type EvaluacionSeguimientoInput,
+} from '@/lib/consultaApi';
+import {
+  etiquetaResultadoEnLista,
+  listarResultadosPorPaciente,
+  type ResultadoItem,
+} from '@/lib/resultadoApi';
+import { textoResultadoParaPdf } from '@/lib/resultadoBd';
 
 type AdmisionApi = Record<string, unknown>;
-type RegistroInicialApi = Record<string, unknown>;
 
 function dniNorm(raw: unknown): string {
   return String(raw ?? '').replace(/\D/g, '').trim();
@@ -42,20 +49,6 @@ function unidadSiNumero(valor: string, unidad: string): string {
   if (!valor || valor === '-') return '-';
   if (/^\d+([.,]\d+)?$/.test(valor)) return `${valor} ${unidad}`;
   return valor;
-}
-
-function extractRegistroInicial(body: unknown): RegistroInicialApi | null {
-  if (!body) return null;
-  if (Array.isArray(body)) {
-    const firstObj = body.find((x) => x && typeof x === 'object' && !Array.isArray(x));
-    return (firstObj as RegistroInicialApi) || null;
-  }
-  if (typeof body === 'object') {
-    const o = body as Record<string, unknown>;
-    if (o.data && typeof o.data === 'object' && !Array.isArray(o.data)) return o.data as RegistroInicialApi;
-    return o as RegistroInicialApi;
-  }
-  return null;
 }
 
 function Campo({ etiqueta, valor }: { etiqueta: string; valor: string }) {
@@ -96,8 +89,9 @@ export default function HistoriaPacientePage() {
 
   const [admision, setAdmision] = useState<AdmisionApi | null>(null);
   const [pacienteBackend, setPacienteBackend] = useState<Record<string, unknown> | null>(null);
-  const [registroInicial, setRegistroInicial] = useState<RegistroInicialApi | null>(null);
-  const [evoluciones, setEvoluciones] = useState<EvolucionApiItem[]>([]);
+  const [consultaActual, setConsultaActual] = useState<EvaluacionSeguimientoInput | null>(null);
+  const [consultasPaciente, setConsultasPaciente] = useState<ConsultaPacienteItem[]>([]);
+  const [resultadosPaciente, setResultadosPaciente] = useState<ResultadoItem[]>([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -107,14 +101,9 @@ export default function HistoriaPacientePage() {
 
     const run = async () => {
       try {
-        const [admRes, pacRes, registroRes, evoRes] = await Promise.all([
+        const [admRes, pacRes] = await Promise.all([
           fetch('/api/admision', { method: 'GET', cache: 'no-store' }),
           fetch('/api/paciente', { method: 'GET', cache: 'no-store' }),
-          fetch(`/api/seguimiento/registro-inicial/dni/${encodeURIComponent(dni)}`, {
-            method: 'GET',
-            cache: 'no-store',
-          }),
-          fetch(`/api/evolucion-clinica/dni/${encodeURIComponent(dni)}`, { method: 'GET', cache: 'no-store' }),
         ]);
 
         let pacienteRow: Record<string, unknown> | null = null;
@@ -146,36 +135,21 @@ export default function HistoriaPacientePage() {
           setAdmision(match);
         }
 
-        if (!cancelled && registroRes.ok) {
-          const body = await registroRes.json().catch(() => null);
-          setRegistroInicial(extractRegistroInicial(body));
-        }
+        const codigoDoc =
+          extraerCodigoTipoDocDeRow(pacienteRow) ||
+          (historia?.tipoDocumento ? historia.tipoDocumento.toUpperCase() : 'DNI');
+        const tipoId = extraerTipoDocIdDeRow(pacienteRow) ?? (codigoDoc === 'DNI' ? 1 : 0);
+        const pacienteId = (await resolverPacienteIdPorDni(dni, tipoId, codigoDoc)) ?? '';
 
-        if (!cancelled && evoRes.ok) {
-          const body = await evoRes.json().catch(() => []);
-          const parsed = filtrarEvolucionesPersistidasEnBd(parsearListaEvolucionApi(body))
-            .filter((ev) => dniNorm(ev.dni_paciente) === dniNorm(dni));
-          const byEv = new Map<string, EvolucionApiItem>();
-          for (const ev of parsed) {
-            const code =
-              normalizarCodigoEvolucion(ev.id_evolucion) ??
-              normalizarCodigoEvolucion(String(ev.id ?? '')) ??
-              '';
-            if (!code) continue;
-            const prev = byEv.get(code);
-            if (!prev) byEv.set(code, ev);
-            else {
-              const p = prev.fecha_hora ? new Date(prev.fecha_hora).getTime() : 0;
-              const c = ev.fecha_hora ? new Date(ev.fecha_hora).getTime() : 0;
-              if (c >= p) byEv.set(code, ev);
-            }
-          }
-          const unique = Array.from(byEv.values()).sort((a, b) => {
-            const ta = a.fecha_hora ? new Date(a.fecha_hora).getTime() : 0;
-            const tb = b.fecha_hora ? new Date(b.fecha_hora).getTime() : 0;
-            return tb - ta;
-          });
-          setEvoluciones(unique);
+        if (!cancelled && pacienteId) {
+          const [consulta, consultas, resultados] = await Promise.all([
+            cargarEvaluacionPorPacienteId(pacienteId),
+            listarConsultasPaciente(pacienteId),
+            listarResultadosPorPaciente({ pacienteId, dni, tipoDocumentoId: tipoId, codigoDoc }),
+          ]);
+          setConsultaActual(consulta);
+          setConsultasPaciente(consultas);
+          setResultadosPaciente(resultados);
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -186,7 +160,7 @@ export default function HistoriaPacientePage() {
     return () => {
       cancelled = true;
     };
-  }, [dni]);
+  }, [dni, historia?.tipoDocumento]);
 
   const citasPaciente = useMemo(() => {
     if (!dni) return [];
@@ -223,13 +197,11 @@ export default function HistoriaPacientePage() {
     );
   }, [pacienteBackend, admision, historia?.tipoDocumento]);
   const estadoPaciente = historia?.estado || 'Activa';
-  const codigoHistoria = first(historia?.codigo, evoluciones[0]?.codigo_historia, '-');
+  const codigoHistoria = first(historia?.codigo, '-');
   const fechaIngreso = first(historia?.fechaIngreso, admision?.fecha, admision?.fecha_admision, '-');
   const medicoActual = first(
-    evoluciones[0]?.medico_id,
-    evoluciones[0]?.medico,
+    consultasPaciente[0]?.id ? `Consulta ${consultasPaciente[0].id.slice(0, 8)}…` : '',
     historia?.terapeuta,
-    registroInicial?.doctor_especialista,
     'Sin asignar'
   );
 
@@ -317,7 +289,7 @@ export default function HistoriaPacientePage() {
                 etiqueta="Fecha de nacimiento"
                 valor={
                   datosPersonales?.fechaNacimiento
-                    ? datosPersonales.fechaNacimiento.split('-').reverse().join('/')
+                    ? formatearFechaNacimientoDdMmYyyy(datosPersonales.fechaNacimiento)
                     : first(admision?.birthdate)
                 }
               />
@@ -337,81 +309,57 @@ export default function HistoriaPacientePage() {
           </SeccionCard>
 
           <SeccionCard titulo="Seguimiento clínico — Consulta">
-            {!registroInicial && !loading ? (
+            {!consultaActual && !loading ? (
               <p className="text-sm text-gray-400">No hay consulta registrada para este paciente.</p>
             ) : (
               <>
                 <p className="text-xs font-semibold text-gray-500 uppercase mb-3">Signos vitales</p>
                 <GridCampos>
-                  <Campo etiqueta="Peso" valor={unidadSiNumero(first(registroInicial?.peso, registroInicial?.peso_kg), 'kg')} />
-                  <Campo etiqueta="Talla" valor={unidadSiNumero(first(registroInicial?.talla, registroInicial?.talla_m), 'm')} />
-                  <Campo etiqueta="Temperatura" valor={unidadSiNumero(first(registroInicial?.temperatura, registroInicial?.temperatura_c), '°C')} />
-                  <Campo etiqueta="IMC" valor={first(registroInicial?.imc)} />
+                  <Campo etiqueta="Peso" valor={unidadSiNumero(first(consultaActual?.peso), 'kg')} />
+                  <Campo etiqueta="Talla" valor={unidadSiNumero(first(consultaActual?.talla), 'm')} />
+                  <Campo etiqueta="Temperatura" valor={unidadSiNumero(first(consultaActual?.temperatura), '°C')} />
+                  <Campo etiqueta="IMC" valor={first(consultaActual?.imc)} />
                 </GridCampos>
                 <p className="text-xs font-semibold text-gray-500 uppercase mt-6 mb-3">Antecedentes</p>
                 <GridCampos>
                   <Campo
                     etiqueta="Motivo de consulta"
-                    valor={first(
-                      registroInicial?.motivoconsulta,
-                      registroInicial?.motivo_consulta,
-                      registroInicial?.motivo,
-                      registroInicial?.condicioninmunologica,
-                      registroInicial?.condicion_inmunologica
-                    )}
-                  />
-                  <Campo
-                    etiqueta="Tipo de alergia"
-                    valor={first(
-                      registroInicial?.tipo_alergia,
-                      Array.isArray(registroInicial?.medic_adminis_antes)
-                        ? (registroInicial!.medic_adminis_antes as string[])
-                            .map(String)
-                            .find((line) => /^Tipo de alergia:/i.test(line))
-                            ?.replace(/^Tipo de alergia:\s*/i, '')
-                        : ''
-                    )}
+                    valor={first(consultaActual?.motivoConsulta)}
                   />
                   <Campo
                     etiqueta="Medicamentos administrados regularmente"
-                    valor={first(
-                      registroInicial?.medicamentos,
-                      Array.isArray(registroInicial?.medic_adminis_antes)
-                        ? (registroInicial!.medic_adminis_antes as string[]).join('\n')
-                        : ''
-                    )}
+                    valor={first(consultaActual?.medicamentos)}
                   />
                 </GridCampos>
               </>
             )}
           </SeccionCard>
 
-          <SeccionCard titulo={`Evolución clínica${evoluciones.length > 0 ? ` (${evoluciones.length})` : ''}`}>
-            {evoluciones.length === 0 ? (
-              <p className="text-sm text-gray-400">Sin evoluciones registradas para este {tipoDocumentoPaciente}.</p>
+          <SeccionCard titulo={`Resultados clínicos${resultadosPaciente.length > 0 ? ` (${resultadosPaciente.length})` : ''}`}>
+            {resultadosPaciente.length === 0 ? (
+              <p className="text-sm text-gray-400">Sin resultados registrados para este {tipoDocumentoPaciente}.</p>
             ) : (
               <div className="space-y-4">
-                {evoluciones.map((ev) => (
+                {resultadosPaciente.map((r, i) => (
                   <article
-                    key={`${ev.id}-${ev.id_evolucion}`}
+                    key={`${r.id}-${i}`}
                     className="rounded-xl border border-gray-100 bg-gray-50/80 p-4"
                   >
                     <header className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-2">
                       <span className="font-mono text-sm font-semibold text-green-800">
-                        {normalizarCodigoEvolucion(ev.id_evolucion) || ev.id_evolucion || 'EV'}
+                        {etiquetaResultadoEnLista(r, i)}
                       </span>
-                      <span className="text-xs text-gray-500">{first(ev.fecha_hora)}</span>
+                      <span className="text-xs text-gray-500">{first(r.fechaCreacion)}</span>
                     </header>
                     <GridCampos>
-                      <Campo etiqueta="Médico" valor={first(ev.medico_id, ev.medico)} />
-                      <Campo etiqueta="Tipo de atención" valor={first(ev.tipo_atencion, ev.tipoAtencion)} />
-                      <Campo etiqueta="Área / especialidad" valor={first(ev.area_procedencia, ev.areaProcedencia)} />
-                      <Campo etiqueta="Síntomas" valor={first(ev.sintomas, ev.subjetivo)} />
-                      <Campo etiqueta="Hallazgos" valor={first(ev.hallazgos, ev.objetivo)} />
-                      <Campo etiqueta="Diagnóstico" valor={first(ev.diagnostico, ev.evaluacion)} />
-                      <Campo etiqueta="Tratamiento / plan" valor={first(ev.tratamiento, ev.plan)} />
-                      <Campo etiqueta="Observaciones" valor={first(ev.observaciones)} />
+                      <Campo etiqueta="Tipo" valor={first(r.tipoResultado)} />
+                      <Campo etiqueta="Diagnóstico" valor={first(r.diagnostico)} />
+                      <Campo etiqueta="CIE-11" valor={first(r.codigoCie10)} />
+                      <Campo etiqueta="Seguimiento" valor={r.requiereSeguimiento ? `Sí · ${first(r.fechaSgteRevision)}` : 'Sin seguimiento programado'} />
                     </GridCampos>
+                    <p className="mt-3 whitespace-pre-wrap text-xs text-gray-600">
+                      {textoResultadoParaPdf(r).trim() || 'Sin detalle.'}
+                    </p>
                   </article>
                 ))}
               </div>

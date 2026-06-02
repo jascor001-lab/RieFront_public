@@ -1,3 +1,6 @@
+import { formatearFechaDdMmYyyy, normalizarFechaIso } from '@/lib/fechaPeru';
+import { fetchApi } from '@/lib/clientFetch';
+
 /**
  * Tipos de documento desde GET /api/tablas-maestras/tipo-documento
  */
@@ -154,7 +157,7 @@ export function mapaTipoDocumentoPorNumero(rows: Record<string, unknown>[]): Rec
 /** GET /api/paciente → mapa de tipos por número de documento. */
 export async function fetchMapaTipoDocumentoPorNumero(): Promise<Record<string, string>> {
   try {
-    const res = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
+    const res = await fetchApi('/api/paciente', { method: 'GET' });
     if (!res.ok) return {};
     const body = await res.json().catch(() => []);
     return mapaTipoDocumentoPorNumero(filasDesdeRespuestaListado(body));
@@ -328,21 +331,13 @@ function edadDesdeFechaNacimiento(iso: string): string {
 
 /** Normaliza a `YYYY-MM-DD` para inputs `type="date"` y cálculo de edad. */
 export function normalizarFechaNacimientoIso(raw: unknown): string {
-  const s = str(raw);
-  if (!s) return '';
-  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (m) return m[1];
-  const d = new Date(s);
-  if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
-  return '';
+  return normalizarFechaIso(str(raw));
 }
 
 /** Muestra fecha como `DD/MM/YYYY` en listados (Pacientes, detalle). */
 export function formatearFechaNacimientoDdMmYyyy(raw: unknown): string {
-  const iso = normalizarFechaNacimientoIso(raw);
-  if (!iso) return '-';
-  const [yyyy, mm, dd] = iso.split('-');
-  return `${dd}/${mm}/${yyyy}`;
+  const txt = formatearFechaDdMmYyyy(str(raw));
+  return txt || '-';
 }
 
 function separarApellidosAdmision(
@@ -379,19 +374,8 @@ function normalizarGeneroParaBackend(genero: string | undefined | null): string 
 
 /** PostgreSQL `date`: enviar `YYYY-MM-DD` (input type="date" del formulario). */
 function normalizarFechaNacimientoParaBackend(raw: string | undefined | null): string | null {
-  const s = String(raw ?? '').trim();
-  if (!s) return null;
-  const iso = s.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (iso) return iso[1];
-  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
-  if (dmy) {
-    const dd = dmy[1].padStart(2, '0');
-    const mm = dmy[2].padStart(2, '0');
-    let yyyy = dmy[3];
-    if (yyyy.length === 2) yyyy = `20${yyyy}`;
-    return `${yyyy}-${mm}-${dd}`;
-  }
-  return null;
+  const iso = normalizarFechaIso(String(raw ?? '').trim());
+  return iso || null;
 }
 
 function numeroCoordenada(raw: string | undefined | null): number | null {
@@ -420,6 +404,27 @@ function fechaIsoParaInput(raw: unknown): string {
   return normalizarFechaNacimientoIso(raw);
 }
 
+/** Campos de apoderado / contacto de emergencia desde fila paciente o admisión. */
+export function apoderadoDesdeFilaAdmision(row: Record<string, unknown>) {
+  const r = desanidarFilaAdmision(row);
+  return {
+    apoderadoNombre: str(
+      r.apoderado ?? r.nombre_apoderado ?? r.nombreApoderado ?? r.tutor ?? ''
+    ),
+    apoderadoParentesco: str(
+      r.parentesco ?? r.parentesco_apoderado ?? r.parentescoApoderado ?? r.vinculo ?? ''
+    ),
+    celularEmergencia: str(
+      r.celular_apoderado ??
+        r.telefono_apoderado ??
+        r.celularApoderado ??
+        r.celular_emergencia ??
+        r.celularEmergencia ??
+        ''
+    ),
+  };
+}
+
 function datosDesdeApiPaciente(row: Record<string, unknown>) {
   const fechaNacimiento = fechaIsoParaInput(row.fecha_nacimiento);
   const edadParsed = Number(row.edad);
@@ -430,6 +435,10 @@ function datosDesdeApiPaciente(row: Record<string, unknown>) {
   if (!edad && fechaNacimiento) {
     edad = edadDesdeFechaNacimiento(fechaNacimiento);
   }
+
+  const fechaAdm = fechaIsoParaInput(
+    row.fecha_creacion ?? row.created_at ?? row.fecha_admision ?? row.fecha
+  );
 
   return {
     nombrePaciente: str(row.nombre),
@@ -443,6 +452,8 @@ function datosDesdeApiPaciente(row: Record<string, unknown>) {
     direccion: str(row.vivienda_direccion ?? row.direccion),
     direccionLat: coordTexto(row.vivienda_latitud ?? row.latitud),
     direccionLng: coordTexto(row.vivienda_longitud ?? row.longitud),
+    ...(fechaAdm ? { fechaAdmision: fechaAdm } : {}),
+    ...apoderadoDesdeFilaAdmision(row),
   };
 }
 
@@ -478,6 +489,7 @@ function datosDesdeApiAdmision(row: Record<string, unknown>) {
     direccionLat: coordTexto(row.latitud ?? row.latitude),
     direccionLng: coordTexto(row.longitud ?? row.longitude),
     ...(fechaAdm ? { fechaAdmision: fechaAdm } : {}),
+    ...apoderadoDesdeFilaAdmision(row),
   };
 }
 
@@ -606,7 +618,7 @@ async function fetchJsonBackend(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_BACKEND_API_MS);
   try {
-    const res = await fetch(url, { ...init, cache: 'no-store', signal: controller.signal });
+    const res = await fetchApi(url, { ...init, signal: controller.signal });
     const json = await res.json().catch(() => ({}));
     return { ok: res.ok, status: res.status, json };
   } catch {
@@ -633,7 +645,7 @@ const admVacio = (): ReturnType<typeof normalizarRespuestaAdmision> => ({
 
 function debeAbortarPorRespuestaPaciente(ok: boolean, status: number): boolean {
   if (ok) return false;
-  if (status === 404 || status === 502) return false;
+  if (status === 404) return false;
   return status >= 400;
 }
 
@@ -826,8 +838,8 @@ export async function consultarAdmisionPaciente(
 
 /** Texto listo para mostrar al usuario al fallar la validación por DNI/documento. */
 export function mensajeUsuarioValidacionDocumento(status: number, serverMessage?: string): string {
-  if (status === 502 && !serverMessage?.trim()) {
-    return 'El servidor no respondió a tiempo. Intente de nuevo en unos segundos.';
+  if (status === 502) {
+    return 'No hay conexión con la base de datos. No se puede validar ni registrar pacientes en este momento.';
   }
   const base = serverMessage?.trim()
     ? `Error del servidor (${status}): ${serverMessage.trim()}`
@@ -951,6 +963,57 @@ export function sanitizeAdmisionPostBody(raw: unknown): Record<string, unknown> 
   return buildAdmisionPostPayload(id, fecha);
 }
 
+/** Nest no expone POST /admision en este despliegue (404 / Cannot POST). */
+export function esAdmisionNoDisponibleEnBackend(status: number, message?: string): boolean {
+  if (status === 404) return true;
+  const low = (message ?? '').toLowerCase();
+  return low.includes('cannot post') && low.includes('admision');
+}
+
+/**
+ * Registra admisión. Si el backend no tiene módulo admisión, el alta ya quedó en POST /api/paciente.
+ */
+export async function postAdmisionAlBackend(
+  idPaciente: string,
+  fechaAdmision: string
+): Promise<{ ok: boolean; status: number; json: unknown; registradoViaPaciente?: boolean }> {
+  const payload = buildAdmisionPostPayload(idPaciente, fechaAdmision);
+  const res = await fetchJsonBackend(
+    '/api/admision',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+    'Tiempo de espera agotado al registrar admisión'
+  );
+
+  if (res.ok || res.status === 409) {
+    return { ok: true, status: res.status, json: res.json };
+  }
+
+  const serverMsg = extraerMensajeErrorJson(res.json);
+  if (esAdmisionNoDisponibleEnBackend(res.status, serverMsg)) {
+    return {
+      ok: true,
+      status: 201,
+      json: {
+        paciente_id: idPaciente,
+        fecha_admision: payload.fecha_admision,
+        fecha: payload.fecha_admision,
+        registrado_via: 'paciente',
+      },
+      registradoViaPaciente: true,
+    };
+  }
+
+  if (res.status >= 500) {
+    return { ok: false, status: res.status, json: res.json };
+  }
+
+  return { ok: false, status: res.status, json: res.json };
+}
+
 /**
  * Crea o localiza al paciente en la tabla `paciente` antes de admisión/triaje.
  * Devuelve meta con fila que incluye `id` / `paciente_id` para el POST de admisión.
@@ -1058,7 +1121,7 @@ export async function pacienteRegistradoEnBackend(
   let tipoId = opciones?.tipoDocumentoId ?? 0;
   if (!tipoId || tipoId <= 0) {
     try {
-      const res = await fetch('/api/tablas-maestras/tipo-documento/activos', {
+      const res = await fetchApi('/api/tablas-maestras/tipo-documento/activos', {
         method: 'GET',
         cache: 'no-store',
       });

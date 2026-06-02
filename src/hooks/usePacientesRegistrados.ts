@@ -9,7 +9,10 @@ import {
 import type { TipoDocumentoItem } from '@/lib/tipoDocumento';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 
-export function usePacientesRegistrados(tiposDocumento: TipoDocumentoItem[] = []) {
+const TIPOS_DOCUMENTO_VACIO: TipoDocumentoItem[] = [];
+
+export function usePacientesRegistrados(tiposDocumento?: TipoDocumentoItem[]) {
+  const tiposDocumentoRef = tiposDocumento ?? TIPOS_DOCUMENTO_VACIO;
   const historias = useHistoriasStore((s) => s.historias);
   const [items, setItems] = useState<PacienteRegistradoItem[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -24,7 +27,7 @@ export function usePacientesRegistrados(tiposDocumento: TipoDocumentoItem[] = []
         admisionByDni,
         pacienteByDni,
         historias,
-        tiposDocumento
+        tiposDocumentoRef
       );
       setItems(lista);
       if (lista.length === 0) {
@@ -32,11 +35,11 @@ export function usePacientesRegistrados(tiposDocumento: TipoDocumentoItem[] = []
       }
     } catch {
       setError('No se pudo cargar el listado de pacientes.');
-      setItems(buildPacientesRegistradosList({}, {}, historias, tiposDocumento));
+      setItems(buildPacientesRegistradosList({}, {}, historias, tiposDocumentoRef));
     } finally {
       setCargando(false);
     }
-  }, [historias, tiposDocumento]);
+  }, [historias, tiposDocumentoRef]);
 
   useEffect(() => {
     void refrescar();

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
+import { devErrorSpread } from '@/lib/security';
 import { getBackendConsultaBase, getBackendResultadoBase } from '@/lib/backendOrigin';
+import { parseListaResultadoApi } from '@/lib/resultadoBd';
 
 export async function GET(
   _req: Request,
@@ -36,7 +38,10 @@ export async function GET(
         : { message: await res.text() };
 
       if (res.ok) {
-        return NextResponse.json(body, { status: 200 });
+        const lista = parseListaResultadoApi(body).filter(
+          (r) => !r.consultaId || r.consultaId === id
+        );
+        return NextResponse.json(lista, { status: 200 });
       }
       lastStatus = res.status;
       lastBody = body;
@@ -45,9 +50,7 @@ export async function GET(
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de resultados',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

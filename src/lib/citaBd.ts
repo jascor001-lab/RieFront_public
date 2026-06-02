@@ -2,11 +2,13 @@
  * Contrato de citas con Nest: `POST/GET/PATCH /cita` (CreateCitaDto / UpdateCitaDto).
  */
 
+import type { CitaEstado } from '@/data/citasMock';
 import {
   prioridadDesdeBackend,
   prioridadParaBackend,
   type CitaPrioridad,
 } from '@/lib/citaPrioridad';
+import { fetchApi } from '@/lib/clientFetch';
 import { especialidadIdParaApi, especialidadIdValido } from '@/lib/especialidadApi';
 
 export type CitaPrioridadBackend = 'BAJA' | 'MEDIA' | 'ALTA';
@@ -62,25 +64,37 @@ export function estadoCitaParaBackend(raw: unknown): CitaEstadoBackend {
 /** UI → estado Nest al crear o mientras el seguimiento está en curso. */
 export function estadoCitaUiToBackend(estadoUi: string): CitaEstadoBackend {
   const s = estadoUi.toLowerCase();
-  if (s === 'completada') return 'ATENDIDA';
-  if (s === 'cancelada') return 'CANCELADA';
-  /** Confirmada / pendiente = aún no atendida en Nest (sigue en cola). */
+  if (s === 'atendida' || s === 'completada') return 'ATENDIDA';
+  if (s === 'cancelada' || s === 'canceladas') return 'CANCELADA';
   return 'PROGRAMADA';
 }
 
-/** Nest → etiqueta UI en listados. */
-export function estadoCitaDesdeBackend(raw: unknown): 'Pendiente' | 'Confirmada' | 'Cancelada' | 'Completada' {
+/** Nest → situación UI (Programada / Atendida / Cancelada). */
+export function estadoCitaDesdeBackend(raw: unknown): CitaEstado {
   const s = toText(raw).toUpperCase();
-  if (s === 'CANCELADA') return 'Cancelada';
-  if (s === 'ATENDIDA') return 'Completada';
-  if (s === 'PROGRAMADA') return 'Pendiente';
-  if (s === 'PENDIENTE' || s === 'EN_ESPERA' || s === 'EN_COLA' || s === 'EN COLA') return 'Pendiente';
-  if (s === 'CONFIRMADA') return 'Confirmada';
+  if (s === 'CANCELADA' || s === 'CANCELADO') return 'Cancelada';
+  if (s === 'ATENDIDA' || s === 'COMPLETADA' || s === 'COMPLETADO') return 'Atendida';
+  if (s === 'PROGRAMADA') return 'Programada';
   const legado = toText(raw).toLowerCase();
-  if (legado === 'confirmada' || legado === 'confirmado') return 'Confirmada';
-  if (legado === 'completada' || legado === 'completado') return 'Completada';
-  if (legado === 'cancelada' || legado === 'cancelado') return 'Cancelada';
-  return 'Pendiente';
+  if (legado === 'cancelada' || legado === 'cancelado' || legado === 'canceladas') {
+    return 'Cancelada';
+  }
+  if (legado === 'atendida' || legado === 'completada' || legado === 'completado') {
+    return 'Atendida';
+  }
+  if (legado === 'pendiente' || legado === 'confirmada' || legado === 'confirmado') {
+    return 'Programada';
+  }
+  return 'Programada';
+}
+
+/** Normaliza valores legacy del store local. */
+export function normalizarSituacionCitaUi(raw: unknown): CitaEstado {
+  const s = String(raw ?? '').trim();
+  if (s === 'Atendida' || s === 'Completada') return 'Atendida';
+  if (s === 'Cancelada' || s === 'Canceladas') return 'Cancelada';
+  if (s === 'Programada' || s === 'Pendiente' || s === 'Confirmada') return 'Programada';
+  return estadoCitaDesdeBackend(raw);
 }
 
 export function normalizarHoraCita(raw: string): string {
@@ -166,7 +180,7 @@ export function validarCitaInput(form: CitaInput): string | null {
     return 'Paciente no identificado (documento o paciente_id).';
   }
   if (!toText(form.doctorEspecialista)) {
-    return 'Selecciona el médico disponible para la especialidad.';
+    return 'Selecciona el terapeuta disponible para la especialidad.';
   }
   const fecha = normalizarFechaCitaIso(toText(form.fechaCita));
   if (!fecha || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return 'Fecha de cita inválida.';
@@ -215,7 +229,7 @@ export function buildCitaNestPatchReprogramar(
   return { fh_inicio: rango.fh_inicio, fh_fin: rango.fh_fin };
 }
 
-/** Marca la cita como atendida (UI: Completada) tras guardar la consulta en Historias. */
+/** Marca la cita como atendida (UI: Atendida) tras consulta + resultados en Historias. */
 export function buildCitaNestPatchAtender(): CitaNestPatchPayload {
   return { estado_cita: 'ATENDIDA' };
 }
@@ -227,11 +241,10 @@ export async function patchCitaComoAtendidaEnBackend(
   const id = toText(backendId);
   if (!id) return { ok: false, message: 'ID de cita inválido.' };
   try {
-    const res = await fetch(`/api/cita/${encodeURIComponent(id)}`, {
+    const res = await fetchApi(`/api/cita/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(buildCitaNestPatchAtender()),
-      cache: 'no-store',
     });
     if (res.ok || res.status === 404 || res.status === 405) {
       return { ok: res.ok };

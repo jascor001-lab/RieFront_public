@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { META } from "@/lib/terminologiaMoliRie";
 import "./globals.css";
 
 /** Google Fonts: evita depender de archivos .woff locales que no están en el repo (podían romper dev/start). */
@@ -15,8 +16,8 @@ const geistMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MoliRie - Sistema de Gestión Clínica",
-  description: "Sistema de gestión de citas, pacientes, historias clínicas y reportes para centros clínicos.",
+  title: META.title,
+  description: META.description,
 };
 
 export default function RootLayout({

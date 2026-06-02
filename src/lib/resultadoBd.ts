@@ -3,14 +3,22 @@
  */
 
 import type { EvolucionApiItem } from '@/lib/evolucionBd';
+import {
+  prescripcionMedicamentoVacia,
+  type ViaMedicamento,
+} from '@/lib/medicamentoPrescripcion';
+import {
+  parsearServicioClinicoDesdeIndicaciones,
+  serializarServicioClinicoEnIndicaciones,
+  servicioClinicoVacio,
+  uuidServicioDerivadoParaNest,
+  type PrescripcionMedicamentoLinea,
+  type TipoServicioClinico,
+} from '@/lib/servicioClinicoResultado';
+import { formatearFechaDdMmYyyy, normalizarFechaIso } from '@/lib/fechaPeru';
+import { isRichTextEmpty, richTextToPlain } from '@/lib/richText';
 
-export type TipoResultadoBackend =
-  | 'ALTA'
-  | 'CONTROL'
-  | 'DERIVACION'
-  | 'INTERCONSULTA'
-  | 'EMERGENCIA'
-  | 'OTRO';
+export type TipoResultadoBackend = 'ALTA' | 'CONTROL' | 'DERIVACION';
 
 export type ResultadoItem = {
   id: string;
@@ -31,50 +39,50 @@ export const OPCIONES_TIPO_RESULTADO: { value: TipoResultadoBackend; label: stri
   { value: 'ALTA', label: 'Alta' },
   { value: 'CONTROL', label: 'Control' },
   { value: 'DERIVACION', label: 'Derivación' },
-  { value: 'INTERCONSULTA', label: 'Interconsulta' },
-  { value: 'EMERGENCIA', label: 'Emergencia' },
-  { value: 'OTRO', label: 'Otro' },
 ];
+
+const ETIQUETA_TIPO_RESULTADO_LEGACY: Record<string, string> = {
+  EMERGENCIA: 'Control',
+  INTERCONSULTA: 'Derivación',
+  OTRO: 'Control',
+};
 
 function str(v: unknown): string {
   return String(v ?? '').trim();
 }
 
-export function etiquetaTipoResultado(tipo: TipoResultadoBackend | undefined): string {
-  if (!tipo) return '—';
-  return OPCIONES_TIPO_RESULTADO.find((o) => o.value === tipo)?.label ?? tipo;
+export function etiquetaTipoResultado(tipo: string | undefined): string {
+  const v = str(tipo).toUpperCase();
+  if (!v) return '—';
+  const hit = OPCIONES_TIPO_RESULTADO.find((o) => o.value === v);
+  if (hit) return hit.label;
+  return ETIQUETA_TIPO_RESULTADO_LEGACY[v] ?? tipo ?? '—';
 }
 
 export function normalizarTipoResultado(raw: unknown): TipoResultadoBackend {
   const v = str(raw).toUpperCase().replace(/\s+/g, '_');
   const hit = OPCIONES_TIPO_RESULTADO.find((o) => o.value === v);
   if (hit) return hit.value;
-  if (v.includes('DERIV')) return 'DERIVACION';
-  if (v.includes('INTER')) return 'INTERCONSULTA';
-  if (v.includes('EMERG')) return 'EMERGENCIA';
-  if (v.includes('CONTROL')) return 'CONTROL';
+  if (v.includes('DERIV') || v.includes('INTER')) return 'DERIVACION';
+  if (v.includes('EMERG') || v.includes('CONTROL') || v === 'OTRO') return 'CONTROL';
+  if (v === 'EMERGENCIA') return 'CONTROL';
   if (v.includes('ALTA')) return 'ALTA';
-  return 'OTRO';
+  return 'CONTROL';
 }
 
 /** Mapea tipo de atención legacy (evolución) → enum Resultado. */
 export function tipoResultadoDesdeAtencionLegacy(atencion: string | undefined): TipoResultadoBackend {
   const a = str(atencion).toLowerCase();
   if (!a) return 'CONTROL';
-  if (a.includes('emerg')) return 'EMERGENCIA';
-  if (a.includes('deriv')) return 'DERIVACION';
-  if (a.includes('inter')) return 'INTERCONSULTA';
+  if (a.includes('emerg')) return 'CONTROL';
+  if (a.includes('deriv') || a.includes('inter')) return 'DERIVACION';
   if (a.includes('alta')) return 'ALTA';
   return 'CONTROL';
 }
 
 function fechaSoloDia(raw: string | undefined): string | undefined {
-  const t = str(raw);
-  if (!t) return undefined;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
-  const d = new Date(t);
-  if (Number.isNaN(d.getTime())) return undefined;
-  return d.toISOString().slice(0, 10);
+  const iso = normalizarFechaIso(str(raw));
+  return iso || undefined;
 }
 
 export function parseResultadoRow(row: Record<string, unknown>): ResultadoItem | null {
@@ -164,10 +172,72 @@ export type ResultadoSeguimientoInput = {
   codigoCie10: string;
   /** Nombre OMS (solo UI; no se envía a POST /resultado). */
   codigoCie10Nombre: string;
-  /** UUID servicio / especialidad derivada. */
+  /** Tipo de especialidad de la atención (fuera de servicio derivado). */
+  tipoEspecialidadId: string;
+  tipoEspecialidadNombre: string;
+  /** @deprecated Legacy — usar tipoEspecialidadId */
   servicioDerivadoId: string;
-  /** Etiqueta para mostrar si solo hay nombre. */
+  /** @deprecated Legacy */
   servicioDerivadoNombre: string;
+  /** Tipo dentro del bloque «Servicio derivado». */
+  tipoServicioClinico: TipoServicioClinico | '';
+  interconsultaEspecialidadId: string;
+  interconsultaEspecialidadNombre: string;
+  interconsultaMotivo: string;
+  interconsultaFechaCita: string;
+  medicamentosLista: PrescripcionMedicamentoLinea[];
+  /** Pilar RECETA */
+  recetaFechaEmision: string;
+  recetaFechaVencimiento: string;
+  recetaEstado: string;
+  recetaObservaciones: string;
+  cirugiaFecha: string;
+  cirugiaEspecialidadId: string;
+  cirugiaEspecialidadNombre: string;
+  cirugiaMedicoId: string;
+  cirugiaMedicoNombre: string;
+  /** Pilar CIRUGÍA */
+  cirugiaDuracionMinEst: string;
+  cirugiaTipoCirugia: string;
+  cirugiaPrecioBase: string;
+  cirugiaPrecioAnestesia: string;
+  cirugiaPrecioSala: string;
+  cirugiaAnestesia: string;
+  cirugiaEstado: string;
+  cirugiaNotas: string;
+  /** Pilar TERAPIA */
+  terapiaTipo: string;
+  terapiaSesiones: string;
+  terapiaFrecuenciaSemanas: string;
+  terapiaTerapeutaId: string;
+  terapiaTerapeutaNombre: string;
+  terapiaPrecioBase: string;
+  terapiaPrecioMateriales: string;
+  terapiaPrecioTotalEstablecido: string;
+  terapiaEstado: string;
+  terapiaNotas: string;
+  terapiaHoraInicio: string;
+  terapiaHoraFin: string;
+  terapiaDiaInicio: string;
+  terapiaDiaFin: string;
+  /** JSON: [{ diaSemana, horaInicio, horaFin }] */
+  terapiaHorarioDias: string;
+  /** @deprecated — migrado a terapiaHoraInicio/Fin y terapiaDiaInicio/Fin */
+  terapiaHoras: string;
+  terapiaDias: string;
+  altaPacienteApto: boolean;
+  altaComentarios: string;
+  /** @deprecated — usar altaComentarios */
+  altaControlPlan: string;
+  /** Legacy: primer medicamento (compatibilidad). */
+  medicamentoId: string;
+  medicamentoNombre: string;
+  medicamentoDosis: string;
+  medicamentoFrecuenciaHoras: string;
+  medicamentoVia: ViaMedicamento | '';
+  medicamentoFechaInicio: string;
+  medicamentoFechaFin: string;
+  medicamentoObservaciones: string;
   tipoResultado: TipoResultadoBackend;
   indicaciones: string;
   requiereSeguimiento: boolean;
@@ -180,8 +250,15 @@ export function resultadoSeguimientoVacio(consultaId = ''): ResultadoSeguimiento
     diagnostico: '',
     codigoCie10: '',
     codigoCie10Nombre: '',
+    tipoEspecialidadId: '',
+    tipoEspecialidadNombre: '',
     servicioDerivadoId: '',
     servicioDerivadoNombre: '',
+    ...servicioClinicoVacio(),
+    terapiaHoras: '',
+    terapiaDias: '',
+    altaControlPlan: '',
+    ...prescripcionMedicamentoVacia(),
     tipoResultado: 'CONTROL',
     indicaciones: '',
     requiereSeguimiento: false,
@@ -205,7 +282,7 @@ export function validarResultadoSeguimientoParaBd(form: ResultadoSeguimientoInpu
   if (!form.consultaId.trim()) {
     return 'No hay consulta vinculada. Registre primero la consulta en el paso 1.';
   }
-  if (!form.diagnostico.trim()) {
+  if (isRichTextEmpty(form.diagnostico)) {
     return 'Indique el diagnóstico del resultado.';
   }
   if (!form.tipoResultado) {
@@ -226,20 +303,65 @@ export function servicioDerivadoUuidParaNest(raw: string): string | null {
   return v && UUID_RE.test(v) ? v : null;
 }
 
+/** Arma el body Nest desde el JSON que envía el cliente (ya serializado o en camelCase). */
+export function payloadResultadoDesdeRecord(record: Record<string, unknown>): ResultadoPostPayload {
+  const consultaId = str(record.consulta_id ?? record.consultaId);
+  const tienePayloadNest =
+    !!(record.consulta_id ?? record.consultaId) &&
+    !!(record.tipo_resultado ?? record.tipoResultado);
+
+  if (tienePayloadNest && !record.tipoServicioClinico && !record.medicamentosLista) {
+    const servicioRaw = record.servicio_derivado ?? record.servicioDerivado;
+    return {
+      consulta_id: consultaId,
+      diagnostico: str(record.diagnostico) || null,
+      codigo_cie10: str(record.codigo_cie10 ?? record.codigoCie10) || null,
+      servicio_derivado:
+        servicioRaw === null || servicioRaw === undefined
+          ? null
+          : servicioDerivadoUuidParaNest(str(servicioRaw)),
+      tipo_resultado: normalizarTipoResultado(record.tipo_resultado ?? record.tipoResultado),
+      indicaciones: str(record.indicaciones) || null,
+      requiere_seguimiento: Boolean(record.requiere_seguimiento ?? record.requiereSeguimiento),
+      fecha_sgte_revision: str(record.fecha_sgte_revision ?? record.fechaSgteRevision) || null,
+    };
+  }
+
+  const indicacionesRaw = str(record.indicaciones);
+  const parsed = parsearServicioClinicoDesdeIndicaciones(indicacionesRaw);
+  const base = resultadoSeguimientoVacio(consultaId);
+  const form: ResultadoSeguimientoInput = {
+    ...base,
+    ...parsed,
+    consultaId,
+    diagnostico: str(record.diagnostico) || '',
+    codigoCie10: str(record.codigo_cie10 ?? record.codigoCie10),
+    codigoCie10Nombre: str(record.codigo_cie10_nombre ?? record.codigoCie10Nombre),
+    servicioDerivadoId: str(record.servicio_derivado ?? record.servicioDerivadoId ?? record.servicioDerivado),
+    tipoResultado: normalizarTipoResultado(record.tipo_resultado ?? record.tipoResultado),
+    indicaciones: parsed.indicaciones ?? indicacionesRaw,
+    requiereSeguimiento: Boolean(record.requiere_seguimiento ?? record.requiereSeguimiento),
+    fechaSgteRevision: str(record.fecha_sgte_revision ?? record.fechaSgteRevision),
+  };
+  return buildResultadoPostPayload(form);
+}
+
 export function buildResultadoPostPayload(
   form: ResultadoSeguimientoInput,
   opts?: { cie10DesdeConsulta?: string | null }
 ): ResultadoPostPayload {
-  const servicio = servicioDerivadoUuidParaNest(form.servicioDerivadoId);
+  const servicio =
+    uuidServicioDerivadoParaNest(form) ??
+    servicioDerivadoUuidParaNest(form.servicioDerivadoId);
   const cie10 =
     form.codigoCie10.trim() || String(opts?.cie10DesdeConsulta ?? '').trim() || null;
   return {
     consulta_id: form.consultaId.trim(),
-    diagnostico: form.diagnostico.trim() || null,
+    diagnostico: richTextToPlain(form.diagnostico).trim() || null,
     codigo_cie10: cie10,
     servicio_derivado: servicio,
     tipo_resultado: normalizarTipoResultado(form.tipoResultado),
-    indicaciones: form.indicaciones.trim() || null,
+    indicaciones: serializarServicioClinicoEnIndicaciones(form),
     requiere_seguimiento: !!form.requiereSeguimiento,
     fecha_sgte_revision: form.fechaSgteRevision.trim() || null,
   };
@@ -251,18 +373,55 @@ export function resultadoItemAFormulario(
 ): ResultadoSeguimientoInput {
   const serv = item.servicioDerivado ?? '';
   const esUuid = /^[0-9a-f-]{36}$/i.test(serv);
+  const indicRaw = item.indicaciones ?? '';
+  const parsed = parsearServicioClinicoDesdeIndicaciones(indicRaw);
+  const tipoServ = parsed.tipoServicioClinico ?? '';
+  const tipoEspecialidadId =
+    parsed.tipoEspecialidadId?.trim() ||
+    (esUuid ? serv : '');
+  const tipoEspecialidadNombre =
+    parsed.tipoEspecialidadNombre?.trim() || (!esUuid ? serv : '');
   return {
     consultaId: item.consultaId?.trim() || consultaIdFallback,
     diagnostico: item.diagnostico ?? '',
     codigoCie10: item.codigoCie10 ?? '',
     codigoCie10Nombre: '',
-    servicioDerivadoId: esUuid ? serv : '',
-    servicioDerivadoNombre: esUuid ? '' : serv,
-    tipoResultado: item.tipoResultado ?? 'CONTROL',
-    indicaciones: item.indicaciones ?? '',
+    servicioDerivadoId: '',
+    servicioDerivadoNombre: '',
+    ...servicioClinicoVacio(),
+    terapiaHoras: '',
+    terapiaDias: '',
+    altaControlPlan: parsed.altaComentarios ?? '',
+    ...prescripcionMedicamentoVacia(),
+    ...parsed,
+    tipoEspecialidadId,
+    tipoEspecialidadNombre,
+    interconsultaEspecialidadId: parsed.interconsultaEspecialidadId ?? '',
+    interconsultaEspecialidadNombre: parsed.interconsultaEspecialidadNombre ?? '',
+    interconsultaMotivo: parsed.interconsultaMotivo ?? '',
+    interconsultaFechaCita: parsed.interconsultaFechaCita ?? '',
+    tipoResultado: normalizarTipoResultado(item.tipoResultado),
+    indicaciones: parsed.indicaciones ?? indicRaw,
     requiereSeguimiento: !!item.requiereSeguimiento,
     fechaSgteRevision: item.fechaSgteRevision ?? '',
   };
+}
+
+/** Texto legible para panel y PDF de un resultado. */
+export function textoResultadoParaPdf(r: ResultadoItem): string {
+  const lineas = [
+    `Tipo: ${etiquetaTipoResultado(r.tipoResultado)}`,
+    r.diagnostico?.trim() ? `Diagnóstico: ${r.diagnostico.trim()}` : '',
+    r.codigoCie10?.trim() ? `CIE-11: ${r.codigoCie10.trim()}` : '',
+    r.servicioDerivado?.trim() ? `Especialidad / servicio: ${r.servicioDerivado.trim()}` : '',
+    r.requiereSeguimiento != null
+      ? `Seguimiento: ${r.requiereSeguimiento ? 'Requiere seguimiento' : 'Sin seguimiento programado'}`
+      : '',
+    r.fechaSgteRevision?.trim() ? `Próxima revisión: ${r.fechaSgteRevision.trim()}` : '',
+    r.fechaCreacion?.trim() ? `Registrado: ${r.fechaCreacion.trim()}` : '',
+    r.indicaciones?.trim() ? `Detalle:\n${r.indicaciones.trim()}` : '',
+  ].filter(Boolean);
+  return lineas.join('\n\n');
 }
 
 export function etiquetaResultadoEnLista(r: ResultadoItem, index: number): string {
@@ -272,11 +431,7 @@ export function etiquetaResultadoEnLista(r: ResultadoItem, index: number): strin
   if (fecha) {
     const d = new Date(fecha);
     if (!Number.isNaN(d.getTime())) {
-      fechaTxt = d.toLocaleDateString('es-PE', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-      });
+      fechaTxt = formatearFechaDdMmYyyy(d.toISOString());
     }
   }
   const tipo = etiquetaTipoResultado(r.tipoResultado);

@@ -1,5 +1,29 @@
 import { NextResponse } from 'next/server';
-import { getBackendPacienteBase, getBackendResultadoBase } from '@/lib/backendOrigin';
+import { devErrorSpread } from '@/lib/security';
+import { extractConsultasPorPacienteId } from '@/lib/consultaBd';
+import { getBackendConsultaBase, getBackendPacienteBase, getBackendResultadoBase } from '@/lib/backendOrigin';
+import { parseListaResultadoApi } from '@/lib/resultadoBd';
+
+async function consultaIdsDelPaciente(pacienteId: string): Promise<Set<string>> {
+  const base = getBackendConsultaBase();
+  const targets = [base, `${base}/`];
+  for (const target of targets) {
+    try {
+      const res = await fetch(target, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(14_000),
+      });
+      if (!res.ok) continue;
+      const body = await res.json().catch(() => []);
+      const consultas = extractConsultasPorPacienteId(body, pacienteId);
+      return new Set(consultas.map((c) => c.id).filter(Boolean));
+    } catch {
+      /* siguiente */
+    }
+  }
+  return new Set();
+}
 
 export async function GET(
   _req: Request,
@@ -9,6 +33,11 @@ export async function GET(
   const id = pacienteId.trim();
   if (!id) {
     return NextResponse.json({ message: 'paciente_id requerido' }, { status: 400 });
+  }
+
+  const consultaIds = await consultaIdsDelPaciente(id);
+  if (consultaIds.size === 0) {
+    return NextResponse.json([], { status: 200 });
   }
 
   const resultadoBase = getBackendResultadoBase();
@@ -36,7 +65,10 @@ export async function GET(
         : { message: await res.text() };
 
       if (res.ok) {
-        return NextResponse.json(body, { status: 200 });
+        const lista = parseListaResultadoApi(body).filter(
+          (r) => !!r.consultaId && consultaIds.has(r.consultaId)
+        );
+        return NextResponse.json(lista, { status: 200 });
       }
       lastStatus = res.status;
       lastBody = body;
@@ -45,9 +77,7 @@ export async function GET(
       lastStatus = 502;
       lastBody = {
         message: 'No se pudo conectar con el servicio de resultados',
-        ...(process.env.NODE_ENV === 'development' && {
-          detail: err instanceof Error ? err.message : String(err),
-        }),
+        ...devErrorSpread(err),
       };
     }
   }

@@ -6,12 +6,27 @@ import { jsPDF } from 'jspdf';
 import type { HistoriaClinica } from '@/store/useHistoriasStore';
 import type { EvolucionApiItem } from '@/lib/evolucionBd';
 import { normalizarCodigoEvolucion } from '@/lib/evolucionBd';
+import { etiquetaResultadoEnLista, textoResultadoParaPdf, type ResultadoItem } from '@/lib/resultadoBd';
+import {
+  MODULOS_EXPEDIENTE,
+  SECCIONES_EXPEDIENTE,
+  textoModuloExpediente,
+  expedienteDesdeHistoria,
+  textoSeccionExpediente,
+  type SeccionExpedienteKey,
+} from '@/lib/expedienteTerapeutico';
 
 export type GenerarPdfOpciones = {
   historia: HistoriaClinica;
   evoluciones: EvolucionApiItem[];
   /** Si se pasa, solo se incluye esa evolución (descarga por diagnóstico). */
   soloEvolucionId?: string | null;
+  /** Solo informes (11) y consentimientos (12). */
+  soloDocumentacion?: boolean;
+  /** Incluir informes y consentimientos en PDF completo. */
+  incluirDocumentacion?: boolean;
+  /** Resultados clínicos a anexar al PDF completo. */
+  resultadosClinicos?: ResultadoItem[];
 };
 
 const MARGIN_X = 14;
@@ -119,11 +134,28 @@ function fechaLegible(raw: unknown): string {
   return d.toLocaleString('es-PE');
 }
 
+function writeBodyMultiline(doc: jsPDF, cuerpo: string, y: number): number {
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(FONT_SIZE_BODY);
+  for (const linea of cuerpo.split('\n')) {
+    const t = linea.trim();
+    if (!t) {
+      y += LINE_HEIGHT * 0.5;
+      continue;
+    }
+    y = ensureSpace(doc, y);
+    const wrapped = doc.splitTextToSize(t, PAGE_WIDTH_A4 - MARGIN_X * 2) as string[];
+    doc.text(wrapped, MARGIN_X, y);
+    y += LINE_HEIGHT * wrapped.length;
+  }
+  return y;
+}
+
 function buildEncabezado(doc: jsPDF, historia: HistoriaClinica, totalEv: number, soloEv?: string | null): number {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(FONT_SIZE_TITLE);
   doc.setTextColor(20, 83, 45);
-  doc.text('Historia Clínica · Resumen Médico', MARGIN_X, MARGIN_TOP);
+  doc.text('Expediente terapéutico · Resumen', MARGIN_X, MARGIN_TOP);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(FONT_SIZE_SMALL);
@@ -160,9 +192,67 @@ function buildEncabezado(doc: jsPDF, historia: HistoriaClinica, totalEv: number,
   return y + 2;
 }
 
-export function generarPdfHistoriaClinica(opciones: GenerarPdfOpciones): jsPDF {
-  const { historia, evoluciones, soloEvolucionId } = opciones;
+export function generarPdfResultadoClinico(
+  historia: HistoriaClinica,
+  resultado: ResultadoItem,
+  index: number
+): jsPDF {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  let y = buildEncabezado(doc, historia, 0, null);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(FONT_SIZE_SECTION);
+  doc.text('Resultado clínico de la atención', MARGIN_X, y);
+  y += LINE_HEIGHT * 1.5;
+  y = writeSectionTitle(doc, etiquetaResultadoEnLista(resultado, index), y);
+  y = writeBodyMultiline(doc, textoResultadoParaPdf(resultado), y);
+  if (resultado.consultaId) {
+    y = writeKeyValue(doc, 'Consulta ID', resultado.consultaId, y);
+  }
+  return doc;
+}
+
+export function generarPdfHistoriaClinica(opciones: GenerarPdfOpciones): jsPDF {
+  const {
+    historia,
+    evoluciones,
+    soloEvolucionId,
+    soloDocumentacion,
+    incluirDocumentacion = false,
+    resultadosClinicos = [],
+  } = opciones;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+
+  const exp = expedienteDesdeHistoria(historia);
+
+  if (soloDocumentacion) {
+    let y = buildEncabezado(doc, historia, 0, null);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(FONT_SIZE_SECTION);
+    doc.text('Informes y consentimientos', MARGIN_X, y);
+    y += LINE_HEIGHT * 1.5;
+
+    for (const key of ['informes', 'consentimientos'] as const) {
+      const meta = SECCIONES_EXPEDIENTE.find((s) => s.key === key);
+      const cuerpo = textoSeccionExpediente(key, exp, historia, []).trim();
+      if (!cuerpo) continue;
+      y = writeSectionTitle(doc, meta ? `${meta.num}. ${meta.label}` : key, y);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(FONT_SIZE_BODY);
+      for (const linea of cuerpo.split('\n')) {
+        const t = linea.trim();
+        if (!t) {
+          y += LINE_HEIGHT * 0.5;
+          continue;
+        }
+        y = ensureSpace(doc, y);
+        const wrapped = doc.splitTextToSize(t, PAGE_WIDTH_A4 - MARGIN_X * 2) as string[];
+        doc.text(wrapped, MARGIN_X, y);
+        y += LINE_HEIGHT * wrapped.length;
+      }
+      y += 2;
+    }
+    return doc;
+  }
 
   const evolucionFiltro = soloEvolucionId ? normalizarCodigoEvolucion(toStr(soloEvolucionId)) : null;
   const evolucionesFiltradas = evolucionFiltro
@@ -175,70 +265,71 @@ export function generarPdfHistoriaClinica(opciones: GenerarPdfOpciones): jsPDF {
 
   let y = buildEncabezado(doc, historia, evoluciones.length, evolucionFiltro);
 
-  // Sección Admisión
-  y = writeSectionTitle(doc, 'Admisión', y);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(FONT_SIZE_BODY);
-  y = writeKeyValue(doc, 'Paciente', historia.paciente, y);
-  y = writeKeyValue(doc, 'Documento', `${historia.tipoDocumento ?? 'DNI'} ${historia.dni}`, y);
-  y = writeKeyValue(doc, 'Fecha de ingreso', historia.fechaIngreso, y);
-  y = writeKeyValue(doc, 'Género', historia.genero ?? '', y);
-  y = writeKeyValue(doc, 'Teléfono', historia.telefono ?? '', y);
-  y = writeKeyValue(doc, 'E-mail', historia.email ?? '', y);
-  y = writeKeyValue(doc, 'Dirección', historia.distrito ?? '', y);
-
-  // Sección Triaje (los datos viven combinados en motivo / antecedentes).
-  // Si por datos antiguos el texto trae varias versiones acumuladas con
-  // separador "\n\n---\n", `escribirLineasClaveValor` se queda solo con la
-  // última y elimina líneas duplicadas para evitar repetir información.
-  y = writeSectionTitle(doc, 'Seguimiento clínico - Consulta', y);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(FONT_SIZE_BODY);
-  y = writeKeyValue(doc, 'Estado de la HC', historia.estado, y);
-  y = escribirLineasClaveValor(doc, historia.motivo ?? '', y);
-  y = escribirLineasClaveValor(doc, historia.antecedentes ?? '', y);
-
-  // Sección Evoluciones / Seguimientos
-  y = writeSectionTitle(doc, 'Seguimiento Clínico (Evoluciones)', y);
-
-  if (evolucionesFiltradas.length === 0) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(FONT_SIZE_BODY);
-    y = ensureSpace(doc, y);
-    doc.text('No hay evoluciones registradas en BD para este paciente.', MARGIN_X, y);
-    y += LINE_HEIGHT;
-  } else {
-    evolucionesFiltradas.forEach((ev, idx) => {
-      const codigo =
-        normalizarCodigoEvolucion(toStr(ev.id_evolucion)) ??
-        normalizarCodigoEvolucion(toStr(ev.id)) ??
-        `Evaluación ${idx + 1}`;
-
-      y = ensureSpace(doc, y, LINE_HEIGHT * 4);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(FONT_SIZE_BODY + 1);
-      doc.setTextColor(20, 83, 45);
-      const fechaTxt = fechaLegible(ev.fecha_hora);
-      doc.text(`${codigo}${fechaTxt ? `  ·  ${fechaTxt}` : ''}`, MARGIN_X, y);
-      doc.setTextColor(40, 40, 40);
-      y += LINE_HEIGHT;
-
+  if (soloEvolucionId) {
+    const cuerpo = textoSeccionExpediente('evolucion', exp, historia, evolucionesFiltradas).trim();
+    if (cuerpo) {
+      y = writeSectionTitle(doc, '5. Seguimiento evolutivo', y);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(FONT_SIZE_BODY);
-      y = writeKeyValue(doc, 'Médico', toStr(ev.medico_id) || toStr(ev.medico), y);
-      y = writeKeyValue(doc, 'Área', toStr(ev.area_procedencia) || toStr(ev.areaProcedencia), y);
-      y = writeKeyValue(doc, 'Tipo de atención', toStr(ev.tipo_atencion) || toStr(ev.tipoAtencion), y);
-      y = writeKeyValue(doc, 'Síntomas', toStr(ev.sintomas) || toStr(ev.subjetivo), y);
-      y = writeKeyValue(doc, 'Hallazgos', toStr(ev.hallazgos) || toStr(ev.objetivo), y);
-      y = writeKeyValue(doc, 'Diagnóstico', toStr(ev.diagnostico) || toStr(ev.evaluacion), y);
-      y = writeKeyValue(doc, 'Tratamiento', toStr(ev.tratamiento) || toStr(ev.plan), y);
-      y = writeKeyValue(doc, 'Observaciones', toStr(ev.observaciones), y);
+      for (const linea of cuerpo.split('\n')) {
+        const t = linea.trim();
+        if (!t) {
+          y += LINE_HEIGHT * 0.5;
+          continue;
+        }
+        y = ensureSpace(doc, y);
+        const wrapped = doc.splitTextToSize(t, PAGE_WIDTH_A4 - MARGIN_X * 2) as string[];
+        doc.text(wrapped, MARGIN_X, y);
+        y += LINE_HEIGHT * wrapped.length;
+      }
+    }
+    return doc;
+  }
 
+  for (const mod of MODULOS_EXPEDIENTE) {
+    const cuerpo = textoModuloExpediente(
+      mod.key,
+      exp,
+      historia,
+      mod.key === 'seguimientoEvolutivo' ? evolucionesFiltradas : evoluciones
+    ).trim();
+    if (!cuerpo && mod.key !== 'seguimientoEvolutivo') continue;
+
+    y = writeSectionTitle(doc, `${mod.num}. ${mod.label}`, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(FONT_SIZE_BODY);
+    const lineas = cuerpo.split('\n');
+    for (const linea of lineas) {
+      const t = linea.trim();
+      if (!t) {
+        y += LINE_HEIGHT * 0.5;
+        continue;
+      }
       y = ensureSpace(doc, y);
-      doc.setDrawColor(220, 220, 220);
-      doc.setLineWidth(0.2);
-      doc.line(MARGIN_X, y, PAGE_WIDTH_A4 - MARGIN_X, y);
-      y += LINE_HEIGHT;
+      const wrapped = doc.splitTextToSize(t, PAGE_WIDTH_A4 - MARGIN_X * 2) as string[];
+      doc.text(wrapped, MARGIN_X, y);
+      y += LINE_HEIGHT * wrapped.length;
+    }
+    y += 2;
+  }
+
+  if (incluirDocumentacion) {
+    for (const key of ['informes', 'consentimientos'] as const) {
+      const meta = SECCIONES_EXPEDIENTE.find((s) => s.key === key);
+      const cuerpo = textoSeccionExpediente(key, exp, historia, []).trim();
+      if (!cuerpo) continue;
+      y = writeSectionTitle(doc, meta ? `${meta.num}. ${meta.label}` : key, y);
+      y = writeBodyMultiline(doc, cuerpo, y);
+      y += 2;
+    }
+  }
+
+  if (resultadosClinicos.length > 0) {
+    y = writeSectionTitle(doc, 'Resultados clínicos registrados', y);
+    resultadosClinicos.forEach((r, i) => {
+      y = writeSectionTitle(doc, etiquetaResultadoEnLista(r, i), y);
+      y = writeBodyMultiline(doc, textoResultadoParaPdf(r), y);
+      y += 2;
     });
   }
 
@@ -281,12 +372,54 @@ export type ResultadoExportarPdf = {
  * Genera el PDF, lo descarga al navegador e intenta subirlo al backend.
  * El upload usa POST /api/evolucion-clinica/pdf con JSON { contenido_base64, ... }.
  */
+export async function exportarPdfConsentimientos(
+  historia: HistoriaClinica
+): Promise<ResultadoExportarPdf> {
+  return exportarPdfHistoriaClinica({
+    historia,
+    evoluciones: [],
+    soloDocumentacion: true,
+  });
+}
+
+export function descargarPdfCliente(doc: jsPDF, filename: string): void {
+  doc.save(filename.replace(/[^a-zA-Z0-9._-]+/g, '_'));
+}
+
+export function exportarPdfResultadoSeleccionado(
+  historia: HistoriaClinica,
+  resultado: ResultadoItem,
+  index: number
+): void {
+  const doc = generarPdfResultadoClinico(historia, resultado, index);
+  descargarPdfCliente(
+    doc,
+    `Resultado_${index + 1}_${historia.codigo || historia.dni || 'paciente'}.pdf`
+  );
+}
+
+export async function exportarPdfExpedienteCompleto(
+  historia: HistoriaClinica,
+  resultadosClinicos: ResultadoItem[]
+): Promise<ResultadoExportarPdf> {
+  return exportarPdfHistoriaClinica({
+    historia,
+    evoluciones: [],
+    incluirDocumentacion: true,
+    resultadosClinicos,
+  });
+}
+
 export async function exportarPdfHistoriaClinica(
   opciones: GenerarPdfOpciones
 ): Promise<ResultadoExportarPdf> {
-  const { historia, soloEvolucionId } = opciones;
+  const { historia, soloEvolucionId, soloDocumentacion, incluirDocumentacion } = opciones;
   const doc = generarPdfHistoriaClinica(opciones);
-  const filename = nombreArchivoPdf(historia, soloEvolucionId ?? null);
+  const filename = soloDocumentacion
+    ? `Consentimientos_${historia.codigo || historia.dni}.pdf`
+    : incluirDocumentacion
+      ? `ExpedienteCompleto_${historia.codigo || historia.dni || 'paciente'}.pdf`
+      : nombreArchivoPdf(historia, soloEvolucionId ?? null);
 
   doc.save(filename);
 
