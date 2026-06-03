@@ -136,28 +136,13 @@ export default function HistoriasClinicasPage() {
 
     (async () => {
       try {
-        const [admRes, registroRes] = await Promise.all([
-          fetch('/api/admision', { method: 'GET', cache: 'no-store' }),
-          fetch(`/api/seguimiento/registro-inicial/dni/${encodeURIComponent(dni)}`, {
-            method: 'GET',
-            cache: 'no-store',
-          }),
-        ]);
+        const registroRes = await fetch(
+          `/api/seguimiento/registro-inicial/dni/${encodeURIComponent(dni)}`,
+          { method: 'GET', cache: 'no-store' }
+        );
 
         let filaDetalle: Record<string, unknown> | null = null;
-        if (!cancelado && admRes.ok) {
-          const body = await admRes.json().catch(() => []);
-          const rows = extractFilasApi(body);
-          filaDetalle =
-            rows.find(
-              (row) =>
-                String(row.dni ?? row.numero_documento ?? '')
-                  .replace(/\D/g, '')
-                  .trim() === dni.replace(/\D/g, '').trim()
-            ) ?? null;
-        }
-
-        if (!cancelado && !filaDetalle) {
+        if (!cancelado) {
           const pacRes = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
           if (pacRes.ok) {
             const pacBody = await pacRes.json().catch(() => []);

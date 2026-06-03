@@ -65,12 +65,10 @@ function resolverTipoDocumentoId(
   return tipo?.id ?? null;
 }
 
-type FilaAdmision = Record<string, unknown>;
 type FilaPaciente = Record<string, unknown>;
 
-/** Construye lista ordenada por nombre (admisión + paciente API + historias). */
+/** Construye lista ordenada por nombre (paciente API + historias). */
 export function buildPacientesRegistradosList(
-  admisionByDni: Record<string, FilaAdmision>,
   pacienteByDni: Record<string, FilaPaciente>,
   historias: HistoriaClinica[],
   tiposDocumento: TipoDocumentoItem[] = []
@@ -82,7 +80,6 @@ export function buildPacientesRegistradosList(
     seen.add(raw);
     dnis.push(raw);
   };
-  Object.keys(admisionByDni).forEach(addDni);
   Object.keys(pacienteByDni).forEach(addDni);
   historias.forEach((h) => {
     const d = normalizarDniPaciente(h.dni);
@@ -93,7 +90,6 @@ export function buildPacientesRegistradosList(
 
   for (let i = 0; i < dnis.length; i++) {
     const dniNorm = dnis[i];
-    const adm = admisionByDni[dniNorm];
     const pac = pacienteByDni[dniNorm];
     const historia = historias.find((h) => normalizarDniPaciente(h.dni) === dniNorm);
 
@@ -101,36 +97,18 @@ export function buildPacientesRegistradosList(
       .map((x) => str(x))
       .filter(Boolean)
       .join(' ');
-    const nombreDesdeAdm = [
-      adm?.name ?? adm?.nombre,
-      adm?.lastname ?? adm?.apellido_paterno,
-      adm?.apellido_materno,
-    ]
-      .map((x) => str(x))
-      .filter(Boolean)
-      .join(' ');
 
     const nombreFinal = normalizarNombreCompleto(
-      nombreDesdePaciente ||
-        nombreDesdeAdm ||
-        str(historia?.paciente) ||
-        `Paciente ${dniNorm}`
+      nombreDesdePaciente || str(historia?.paciente) || `Paciente ${dniNorm}`
     );
     const partes = splitNombreCompleto(nombreFinal);
     const tipoDocumento =
       extraerCodigoTipoDocDeRow(pac) ||
-      extraerCodigoTipoDocDeRow(adm) ||
       str(historia?.tipoDocumento).toUpperCase() ||
       'DNI';
     const dniDisplay =
-      str(pac?.numero_documento ?? pac?.dni) ||
-      str(adm?.numero_documento ?? adm?.dni) ||
-      str(historia?.dni) ||
-      dniNorm;
-    const backendId =
-      normalizarIdPaciente(pac?.id) ||
-      normalizarIdPaciente(adm?.paciente_id ?? adm?.id_paciente) ||
-      null;
+      str(pac?.numero_documento ?? pac?.dni) || str(historia?.dni) || dniNorm;
+    const backendId = normalizarIdPaciente(pac?.id) || null;
 
     items.push({
       key: dniNorm,
@@ -143,7 +121,7 @@ export function buildPacientesRegistradosList(
       tipoDocumento,
       tipoDocumentoId: resolverTipoDocumentoId(
         tipoDocumento,
-        (pac ?? adm) as Record<string, unknown>,
+        pac as Record<string, unknown>,
         tiposDocumento
       ),
     });
@@ -154,33 +132,14 @@ export function buildPacientesRegistradosList(
   );
 }
 
-/** Carga mapas admisión y paciente desde el backend (GET). */
+/** Carga mapa de pacientes desde el backend (GET /api/paciente). */
 export async function fetchMapasPacientesBackend(): Promise<{
-  admisionByDni: Record<string, FilaAdmision>;
   pacienteByDni: Record<string, FilaPaciente>;
 }> {
-  const admisionByDni: Record<string, FilaAdmision> = {};
   const pacienteByDni: Record<string, FilaPaciente> = {};
 
   try {
-    const [admRes, pacRes] = await Promise.all([
-      fetch('/api/admision', { method: 'GET', cache: 'no-store' }),
-      fetch('/api/paciente', { method: 'GET', cache: 'no-store' }),
-    ]);
-
-    if (admRes.ok) {
-      const body = await admRes.json().catch(() => []);
-      const rows = Array.isArray(body)
-        ? body.filter((x): x is FilaAdmision => !!x && typeof x === 'object')
-        : filasDesdeRespuestaListado(body);
-      for (let i = rows.length - 1; i >= 0; i--) {
-        const row = rows[i];
-        const dni = normalizarDniPaciente(row.dni ?? row.numero_documento);
-        if (!dni || admisionByDni[dni]) continue;
-        admisionByDni[dni] = row;
-      }
-    }
-
+    const pacRes = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
     if (pacRes.ok) {
       const body = await pacRes.json().catch(() => []);
       for (const row of filasDesdeRespuestaListado(body)) {
@@ -193,7 +152,7 @@ export async function fetchMapasPacientesBackend(): Promise<{
     /* vacío */
   }
 
-  return { admisionByDni, pacienteByDni };
+  return { pacienteByDni };
 }
 
 export function etiquetaPacienteRegistrado(p: PacienteRegistradoItem): string {

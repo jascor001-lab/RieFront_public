@@ -22,9 +22,8 @@ export function usePacientesRegistrados(tiposDocumento?: TipoDocumentoItem[]) {
     setCargando(true);
     setError('');
     try {
-      const { admisionByDni, pacienteByDni } = await fetchMapasPacientesBackend();
+      const { pacienteByDni } = await fetchMapasPacientesBackend();
       const lista = buildPacientesRegistradosList(
-        admisionByDni,
         pacienteByDni,
         historias,
         tiposDocumentoRef
@@ -35,7 +34,7 @@ export function usePacientesRegistrados(tiposDocumento?: TipoDocumentoItem[]) {
       }
     } catch {
       setError('No se pudo cargar el listado de pacientes.');
-      setItems(buildPacientesRegistradosList({}, {}, historias, tiposDocumentoRef));
+      setItems(buildPacientesRegistradosList({}, historias, tiposDocumentoRef));
     } finally {
       setCargando(false);
     }

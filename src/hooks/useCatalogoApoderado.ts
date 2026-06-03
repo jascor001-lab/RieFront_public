@@ -23,17 +23,13 @@ export function useCatalogoApoderado() {
     try {
       const fuentes: ApoderadoCatalogoItem[] = [...apoderadosDesdeHistoriasJson(historias)];
 
-      const [contactoRes, admRes, pacRes] = await Promise.all([
+      const [contactoRes, pacRes] = await Promise.all([
         fetchApi('/api/contacto', { method: 'GET' }),
-        fetchApi('/api/admision', { method: 'GET' }),
         fetchApi('/api/paciente', { method: 'GET' }),
       ]);
 
       if (contactoRes.ok) {
         fuentes.unshift(...apoderadosDesdeContactoApi(await contactoRes.json().catch(() => [])));
-      }
-      if (admRes.ok) {
-        fuentes.push(...apoderadosDesdeFilasApi(await admRes.json().catch(() => [])));
       }
       if (pacRes.ok) {
         fuentes.push(...apoderadosDesdeFilasApi(await pacRes.json().catch(() => [])));

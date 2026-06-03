@@ -41,23 +41,6 @@ type Paciente = {
   sesiones: number;
 };
 
-type AdmisionApiItem = {
-  name?: string;
-  lastname?: string;
-  apellido_paterno?: string;
-  apellido_materno?: string;
-  dni?: string | number | null;
-  numero_documento?: string | number | null;
-  tipo_documento?: string | { codigo?: string } | null;
-  tipoDocumento?: string | null;
-  birthdate?: string | null;
-  age?: string | number | null;
-  phone?: string | number | null;
-  email?: string | null;
-  addres?: string | null;
-  address?: string | null;
-};
-
 type PacienteApiItem = {
   id?: string | number | null;
   numero_documento?: string | number | null;
@@ -185,7 +168,6 @@ export default function PacientesPage() {
   const [selectedPaciente, setSelectedPaciente] = useState<Paciente | null>(null);
   const [mostrarNuevo, setMostrarNuevo] = useState(false);
   const [mensajeNuevo, setMensajeNuevo] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
-  const [admisionByDni, setAdmisionByDni] = useState<Record<string, AdmisionApiItem>>({});
   const [pacienteByDni, setPacienteByDni] = useState<Record<string, PacienteApiItem>>({});
 
   const usuarioActual = useAuthStore((state) => state.user);
@@ -201,25 +183,7 @@ export default function PacientesPage() {
 
   const cargarBackend = useCallback(async () => {
     try {
-      const [admRes, pacRes] = await Promise.all([
-        fetchApi('/api/admision', { method: 'GET' }),
-        fetchApi('/api/paciente', { method: 'GET' }),
-      ]);
-
-      if (admRes.ok) {
-        const body = await admRes.json().catch(() => []);
-        const rows: AdmisionApiItem[] = Array.isArray(body)
-          ? body.filter((x): x is AdmisionApiItem => !!x && typeof x === 'object')
-          : [];
-        const map: Record<string, AdmisionApiItem> = {};
-        for (let i = rows.length - 1; i >= 0; i -= 1) {
-          const row = rows[i];
-          const dni = normalizarDni(row.dni ?? row.numero_documento ?? '');
-          if (!dni || map[dni]) continue;
-          map[dni] = row;
-        }
-        setAdmisionByDni(map);
-      }
+      const pacRes = await fetchApi('/api/paciente', { method: 'GET' });
 
       if (pacRes.ok) {
         const body = await pacRes.json().catch(() => []);
@@ -287,28 +251,20 @@ export default function PacientesPage() {
     }
 
     const dnis = new Set<string>([
-      ...Object.keys(admisionByDni),
       ...Object.keys(pacienteByDni),
       ...historias.map((h) => normalizarDni(h.dni)).filter(Boolean),
     ]);
 
     return Array.from(dnis).map((dniNorm, idx) => {
       const historia = historias.find((h) => normalizarDni(h.dni) === dniNorm);
-      const adm = admisionByDni[dniNorm];
       const pac = pacienteByDni[dniNorm];
       const nombreDesdePaciente = [pac?.nombre, pac?.paterno, pac?.materno].filter(Boolean).join(' ').trim();
-      const nombreDesdeAdm = [adm?.name, adm?.lastname || adm?.apellido_paterno, adm?.apellido_materno]
-        .filter(Boolean)
-        .join(' ')
-        .trim();
       const nombreFinal = normalizarNombreCompleto(
-        nombreDesdePaciente || nombreDesdeAdm || historia?.paciente || `Paciente ${dniNorm}`
+        nombreDesdePaciente || historia?.paciente || `Paciente ${dniNorm}`
       );
       const partes = splitNombreCompleto(nombreFinal);
       const resumenCitas = obtenerCitasPacientePorDni(dniNorm, citas);
-      const fechaNacIso =
-        normalizarFechaNacimientoIso(pac?.fecha_nacimiento) ||
-        normalizarFechaNacimientoIso(adm?.birthdate);
+      const fechaNacIso = normalizarFechaNacimientoIso(pac?.fecha_nacimiento);
       let edadFinal = 0;
       if (fechaNacIso) {
         edadFinal = calcularEdadDesdeFechaNacimiento(fechaNacIso);
@@ -316,10 +272,6 @@ export default function PacientesPage() {
       if (!edadFinal) {
         const edadPac = Number.parseInt(String(pac?.edad ?? ''), 10);
         if (Number.isFinite(edadPac) && edadPac > 0) edadFinal = edadPac;
-      }
-      if (!edadFinal) {
-        const edadAdm = Number.parseInt(String(adm?.age ?? ''), 10);
-        if (Number.isFinite(edadAdm) && edadAdm > 0) edadFinal = edadAdm;
       }
       if (!edadFinal && historia?.edad) edadFinal = historia.edad;
       const idFallback = Number.parseInt(dniNorm.slice(-8), 10) || idx + 1;
@@ -330,7 +282,6 @@ export default function PacientesPage() {
       const terapeutaDesdeHistoria = String(historia?.terapeuta ?? '').trim();
       const tipoDocumento =
         extraerCodigoTipoDocDeRow(pac as Record<string, unknown>) ||
-        extraerCodigoTipoDocDeRow(adm as Record<string, unknown>) ||
         (historia?.tipoDocumento ? historia.tipoDocumento.trim().toUpperCase() : '') ||
         'DNI';
       return {
@@ -341,22 +292,10 @@ export default function PacientesPage() {
         edad: edadFinal,
         tipoDocumento,
         dni: historia?.dni || dniNorm,
-        fechaNacimiento: fechaNacIso
-          ? formatearFechaNacimientoDdMmYyyy(fechaNacIso)
-          : adm?.birthdate
-            ? formatearFechaNacimientoDdMmYyyy(adm.birthdate)
-            : '-',
-        telefono:
-          String(adm?.phone ?? '').trim() ||
-          String(pac?.telefono ?? '').trim() ||
-          historia?.telefono ||
-          '-',
-        email:
-          String(adm?.email ?? '').trim() ||
-          String(pac?.correo ?? '').trim() ||
-          historia?.email ||
-          '-',
-        distrito: String(adm?.addres ?? adm?.address ?? '').trim() || historia?.distrito || '-',
+        fechaNacimiento: fechaNacIso ? formatearFechaNacimientoDdMmYyyy(fechaNacIso) : '-',
+        telefono: String(pac?.telefono ?? '').trim() || historia?.telefono || '-',
+        email: String(pac?.correo ?? '').trim() || historia?.email || '-',
+        distrito: historia?.distrito || '-',
         diagnostico: diagnosticoDesdeSeg || diagnosticoDesdeHistoria || '-',
         terapeuta: terapeutaDesdeSeg || terapeutaDesdeHistoria || '-',
         estado: historia ? mapEstado(historia.estado) : 'Activo',
@@ -365,7 +304,7 @@ export default function PacientesPage() {
         sesiones: historia ? sesionesPorHistoria(historia.id, seguimientos) : 0,
       };
     });
-  }, [historias, seguimientos, citas, admisionByDni, pacienteByDni]);
+  }, [historias, seguimientos, citas, pacienteByDni]);
 
   const pacientesFiltrados = useMemo(() => {
     const filtrados = pacientesData.filter((p) => {

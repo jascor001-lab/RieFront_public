@@ -59,23 +59,6 @@ export function esCodigoDni(codigo: string): boolean {
   return codigo.trim().toUpperCase() === 'DNI';
 }
 
-/** Segmento de URL en backend de admisión según código de documento. */
-export function segmentoAdmisionPorCodigo(codigo: string): string {
-  const c = codigo.trim().toUpperCase();
-  if (c === 'DNI') return 'dni';
-  if (c === 'CE') return 'ce';
-  return codigo.trim().toLowerCase();
-}
-
-/** Proxy Next.js para consultar admisión por tipo + número de documento. */
-export function urlProxyAdmisionPorDocumento(codigo: string, numero: string): string {
-  const enc = encodeURIComponent(numero.trim());
-  const c = codigo.trim().toUpperCase();
-  if (c === 'DNI') return `/api/admision/dni/${enc}`;
-  if (c === 'CE') return `/api/admision/ce/${enc}`;
-  return `/api/admision/doc/${segmentoAdmisionPorCodigo(codigo)}/${enc}`;
-}
-
 export function normalizarNumeroDocumento(codigo: string, numero: string): string {
   const n = numero.trim();
   return esCodigoDni(codigo) ? n.replace(/\D/g, '') : n;
@@ -194,41 +177,6 @@ export function sincronizarTiposDocumentoEnHistorias(
       updateHistoria(h.id, { tipoDocumento: codigoReal });
     }
   }
-}
-
-/** Busca paciente en listado GET /admision (fallback). */
-export function buscarPacienteEnListadoAdmision(
-  raw: unknown,
-  numero: string,
-  tipoDocumentoId?: number,
-  codigo?: string
-): Record<string, unknown> | null {
-  const rows = filasDesdeRespuestaListado(raw);
-  const numObjetivo = codigo && esCodigoDni(codigo)
-    ? numero.replace(/\D/g, '')
-    : numero.trim();
-
-  for (const row of rows) {
-    const numRow = str(
-      row.numero_documento ??
-        row.numeroDocumento ??
-        row.dni ??
-        row.dni_paciente ??
-        row.ce ??
-        row.documento ??
-        row.doc
-    );
-    const numCmp = codigo && esCodigoDni(codigo) ? numRow.replace(/\D/g, '') : numRow;
-    if (!numCmp || numCmp !== numObjetivo) continue;
-
-    if (tipoDocumentoId != null && tipoDocumentoId > 0) {
-      const tipoId = Number(row.tipo_documento_id ?? row.tipoDocumentoId);
-      if (Number.isFinite(tipoId) && tipoId > 0 && tipoId !== tipoDocumentoId) continue;
-    }
-
-    return row;
-  }
-  return null;
 }
 
 export function etiquetaTipoDocumento(tipos: TipoDocumentoItem[], codigo: string): string {
@@ -774,7 +722,7 @@ export async function consultarPacientePorDocumento(
   };
 }
 
-/** Consulta: 1) GET paciente/buscar-documento, 2) admisión por documento, 3) listado admisión. */
+/** Consulta paciente por documento (GET /api/paciente/buscar-documento). */
 export async function consultarAdmisionPaciente(
   codigoDoc: string,
   numeroDoc: string,
@@ -783,54 +731,9 @@ export async function consultarAdmisionPaciente(
   const desdePaciente = await consultarPacienteDesdeApi(codigoDoc, numeroDoc, tipoDocumentoId);
   if (desdePaciente !== null) return desdePaciente;
 
-  const msgAdmision = 'Tiempo de espera agotado al consultar admisión';
-  const proxyUrl = urlProxyAdmisionPorDocumento(codigoDoc, numeroDoc);
-  const { ok, status, json } = await fetchJsonBackend(proxyUrl, { method: 'GET' }, msgAdmision);
-
-  const admDoc = normalizarRespuestaAdmision(json);
-  if (admDoc.exists && admDoc.data) {
-    return { ok: true, status: 200, adm: admDoc, filaDesdeListadoPaciente: false };
-  }
-
-  if (!ok && status !== 404) {
-    return {
-      ok,
-      status,
-      adm: admDoc,
-      serverMessage: extraerMensajeErrorJson(json),
-      filaDesdeListadoPaciente: false,
-    };
-  }
-
-  try {
-    const list = await fetchJsonBackend('/api/admision', { method: 'GET' }, msgAdmision);
-    if (!list.ok && list.status >= 500 && list.status !== 502) {
-      return {
-        ok: false,
-        status: list.status,
-        adm: admVacio(),
-        serverMessage: extraerMensajeErrorJson(list.json),
-        filaDesdeListadoPaciente: false,
-      };
-    }
-    if (list.ok) {
-      const row = buscarPacienteEnListadoAdmision(list.json, numeroDoc, tipoDocumentoId, codigoDoc);
-      if (row) {
-        return {
-          ok: true,
-          status: 200,
-          adm: { exists: true, data: row },
-          filaDesdeListadoPaciente: false,
-        };
-      }
-    }
-  } catch {
-    /* sin listado */
-  }
-
   return {
     ok: false,
-    status: status === 404 ? 404 : !ok ? status : 404,
+    status: 404,
     adm: { exists: false, data: null },
     filaDesdeListadoPaciente: false,
   };
@@ -845,19 +748,12 @@ export function mensajeUsuarioValidacionDocumento(status: number, serverMessage?
     ? `Error del servidor (${status}): ${serverMessage.trim()}`
     : `No se pudo validar el documento (código ${status}).`;
   const low = `${serverMessage ?? ''}`.toLowerCase();
-  if (
-    low.includes('no existe la relación') ||
-    (low.includes('relation') && low.includes('does not exist')) ||
-    (low.includes('admision') && (low.includes('does not exist') || low.includes('no existe')))
-  ) {
-    return `${base}\n\nPista: en PostgreSQL no existe la tabla o esquema que consulta el backend (p. ej. "molirie.admision"). Debe crear la tabla o ejecutar migraciones TypeORM/SQL; hasta entonces la validación por DNI seguirá fallando.`;
-  }
   const mensajeGenerico =
     !serverMessage?.trim() ||
     low === 'internal server error' ||
     low === 'error interno del servidor';
   if (status >= 500 && mensajeGenerico) {
-    return `${base}\n\nEl frontend solo puede rellenar Admisión cuando el backend responde 200 y trae datos del paciente (GET /api/paciente con lista/objeto válido o GET de admisión). Un 500 no devuelve filas: debe corregirse en NestJS/PostgreSQL (logs del servidor); no basta con cambiar la vista en React.`;
+    return `${base}\n\nEl frontend solo puede rellenar los datos cuando el backend responde 200 con el paciente (GET /api/paciente o buscar-documento). Revise NestJS/PostgreSQL en el servidor.`;
   }
   return base;
 }
@@ -935,83 +831,31 @@ async function actualizarPacienteEnBackend(
   }
 }
 
-/** Cuerpo POST para `POST /admision` — solo campos que Nest acepta (evita 400/500 por props extra). */
-export function buildAdmisionPostPayload(
-  idPaciente: string,
-  fechaAdmision: string
-): Record<string, unknown> {
-  const fecha = fechaAdmision.trim() || new Date().toISOString().slice(0, 10);
-  return {
-    paciente_id: idPaciente,
-    fecha_admision: fecha,
-  };
-}
-
 export type ResultadoGuardarAdmision = {
   pacienteRegistrado: boolean;
   admisionRegistrada: boolean;
   idPaciente: string | null;
 };
 
-/** Reduce el body de admisión a lo que Nest acepta (evita 400 por propiedades desconocidas). */
-export function sanitizeAdmisionPostBody(raw: unknown): Record<string, unknown> | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const o = raw as Record<string, unknown>;
-  const id = normalizarIdPaciente(o.paciente_id ?? o.id_paciente ?? o.pacienteId ?? o.idPaciente);
-  if (!id) return null;
-  const fecha = String(o.fecha_admision ?? o.fecha ?? '').trim();
-  return buildAdmisionPostPayload(id, fecha);
-}
-
-/** Nest no expone POST /admision en este despliegue (404 / Cannot POST). */
-export function esAdmisionNoDisponibleEnBackend(status: number, message?: string): boolean {
-  if (status === 404) return true;
-  const low = (message ?? '').toLowerCase();
-  return low.includes('cannot post') && low.includes('admision');
-}
-
 /**
- * Registra admisión. Si el backend no tiene módulo admisión, el alta ya quedó en POST /api/paciente.
+ * Alta de paciente: el registro queda en POST /api/paciente (no hay endpoint de admisión).
  */
 export async function postAdmisionAlBackend(
   idPaciente: string,
   fechaAdmision: string
 ): Promise<{ ok: boolean; status: number; json: unknown; registradoViaPaciente?: boolean }> {
-  const payload = buildAdmisionPostPayload(idPaciente, fechaAdmision);
-  const res = await fetchJsonBackend(
-    '/api/admision',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+  const fecha = fechaAdmision.trim() || new Date().toISOString().slice(0, 10);
+  return {
+    ok: true,
+    status: 201,
+    json: {
+      paciente_id: idPaciente,
+      fecha_admision: fecha,
+      fecha,
+      registrado_via: 'paciente',
     },
-    'Tiempo de espera agotado al registrar admisión'
-  );
-
-  if (res.ok || res.status === 409) {
-    return { ok: true, status: res.status, json: res.json };
-  }
-
-  const serverMsg = extraerMensajeErrorJson(res.json);
-  if (esAdmisionNoDisponibleEnBackend(res.status, serverMsg)) {
-    return {
-      ok: true,
-      status: 201,
-      json: {
-        paciente_id: idPaciente,
-        fecha_admision: payload.fecha_admision,
-        fecha: payload.fecha_admision,
-        registrado_via: 'paciente',
-      },
-      registradoViaPaciente: true,
-    };
-  }
-
-  if (res.status >= 500) {
-    return { ok: false, status: res.status, json: res.json };
-  }
-
-  return { ok: false, status: res.status, json: res.json };
+    registradoViaPaciente: true,
+  };
 }
 
 /**

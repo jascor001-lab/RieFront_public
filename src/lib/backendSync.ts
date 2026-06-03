@@ -713,25 +713,17 @@ export function buildHistoriasDesdePacientes(
   return mergeHistoriasDesdeFilas(extractFilasApi(pacientesRaw), actuales);
 }
 
-export function buildHistoriasDesdeAdmision(
-  admisionRaw: unknown,
-  actuales: HistoriaClinica[] = []
-): HistoriaClinica[] {
-  return mergeHistoriasDesdeFilas(extractFilasApi(admisionRaw), actuales);
-}
-
 export type CargaHistoriasResult = {
   historias: HistoriaClinica[];
   errorSync: string | null;
 };
 
-/** Combina pacientes + admisión y enriquece con evoluciones si el endpoint responde. */
+/** Combina pacientes del backend y enriquece con evoluciones si el endpoint responde. */
 export async function cargarHistoriasDesdeBackend(
   actuales: HistoriaClinica[]
 ): Promise<CargaHistoriasResult> {
   let merged = [...actuales];
   let pacOk = false;
-  let admOk = false;
   let ultimoError = '';
 
   try {
@@ -752,25 +744,6 @@ export async function cargarHistoriasDesdeBackend(
   }
 
   try {
-    const admRes = await fetchApi('/api/admision', { method: 'GET' });
-    if (admRes.ok) {
-      admOk = true;
-      const admBody = await admRes.json().catch(() => []);
-      merged = buildHistoriasDesdeAdmision(admBody, merged);
-    } else if (!pacOk) {
-      ultimoError = await mensajeErrorApi(
-        admRes,
-        'No se pudo cargar admisión desde el servidor.'
-      );
-    }
-  } catch {
-    if (!pacOk) {
-      ultimoError =
-        'No hay conexión con el servidor de admisión. Revise BACKEND_ORIGIN y que Nest esté activo.';
-    }
-  }
-
-  try {
     const evoRes = await fetchApi('/api/evolucion-clinica', { method: 'GET' });
     if (evoRes.ok) {
       const evoBody = await evoRes.json().catch(() => []);
@@ -780,10 +753,9 @@ export async function cargarHistoriasDesdeBackend(
     /* evoluciones opcionales */
   }
 
-  const errorSync =
-    !pacOk && !admOk
-      ? ultimoError || 'No se pudo cargar el listado desde el servidor.'
-      : null;
+  const errorSync = !pacOk
+    ? ultimoError || 'No se pudo cargar el listado desde el servidor.'
+    : null;
 
   return { historias: merged, errorSync };
 }

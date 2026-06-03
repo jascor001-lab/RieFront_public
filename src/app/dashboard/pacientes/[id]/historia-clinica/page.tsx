@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useCitasStore } from '@/store/useCitasStore';
 import {
-  consultarAdmisionPaciente,
+  consultarPacientePorDocumento,
   extraerCodigoTipoDocDeRow,
   extraerTipoDocIdDeRow,
   datosAdmisionParaFormulario,
@@ -101,10 +101,7 @@ export default function HistoriaPacientePage() {
 
     const run = async () => {
       try {
-        const [admRes, pacRes] = await Promise.all([
-          fetch('/api/admision', { method: 'GET', cache: 'no-store' }),
-          fetch('/api/paciente', { method: 'GET', cache: 'no-store' }),
-        ]);
+        const pacRes = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
 
         let pacienteRow: Record<string, unknown> | null = null;
         if (!cancelled && pacRes.ok) {
@@ -115,22 +112,15 @@ export default function HistoriaPacientePage() {
           setPacienteBackend(pacienteRow);
         }
 
-        if (!cancelled && admRes.ok) {
-          const body = await admRes.json().catch(() => []);
-          const rows = Array.isArray(body)
-            ? body.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
-            : [];
-          let match = rows.find((row) => dniNorm(row.dni ?? row.numero_documento) === dniNorm(dni)) ?? null;
-          if (!match) {
-            const codigoDoc =
-              extraerCodigoTipoDocDeRow(pacienteRow) ||
-              (historia?.tipoDocumento ? historia.tipoDocumento.toUpperCase() : 'DNI');
-            const tipoId =
-              extraerTipoDocIdDeRow(pacienteRow) ?? (codigoDoc === 'DNI' ? 1 : 0);
-            const consulta = await consultarAdmisionPaciente(codigoDoc, dni, tipoId);
-            if (consulta.adm.exists && consulta.adm.data) {
-              match = consulta.adm.data;
-            }
+        if (!cancelled) {
+          const codigoDoc =
+            extraerCodigoTipoDocDeRow(pacienteRow) ||
+            (historia?.tipoDocumento ? historia.tipoDocumento.toUpperCase() : 'DNI');
+          const tipoId = extraerTipoDocIdDeRow(pacienteRow) ?? (codigoDoc === 'DNI' ? 1 : 0);
+          let match = pacienteRow;
+          if (!match && tipoId > 0) {
+            const consulta = await consultarPacientePorDocumento(codigoDoc, dni, tipoId);
+            if (consulta.existe && consulta.data) match = consulta.data;
           }
           setAdmision(match);
         }
