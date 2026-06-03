@@ -12,7 +12,7 @@ import {
 } from '@/lib/expedienteTerapeutico';
 import { obtenerFechaPeruHoy } from '@/lib/fechaPeru';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
-import type { HistoriaClinica, SeguimientoClinico } from '@/store/useHistoriasStore';
+import type { SeguimientoClinico } from '@/store/useHistoriasStore';
 
 function fechaHoraLocalIso(fechaIso: string): string {
   const fecha = fechaIso || obtenerFechaPeruHoy();

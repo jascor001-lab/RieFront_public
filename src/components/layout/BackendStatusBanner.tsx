@@ -14,8 +14,8 @@ export function BackendStatusBanner() {
     >
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
         <p>
-          <span className="font-semibold">Sin datos del servidor.</span>{' '}
-          {mensaje}
+          <span className="font-semibold">Modo sin servidor.</span>{' '}
+          {mensaje} Puede cambiar de sección con normalidad; al reconectar use «Reintentar».
         </p>
         <button
           type="button"

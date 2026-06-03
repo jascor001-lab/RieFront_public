@@ -652,9 +652,7 @@ function formatearEvolucionSesionTexto(ev: ExpedienteTerapeutico['evolucionSesio
   return lineas.join('\n');
 }
 
-const MODULOS_RESUMEN_SEGUIMIENTO = MODULOS_EXPEDIENTE.filter(
-  (m) => m.key !== 'seguimientoEvolutivo'
-);
+const MODULOS_RESUMEN_SEGUIMIENTO = MODULOS_EXPEDIENTE;
 
 export type ResumenModuloExpediente = {
   num: number;

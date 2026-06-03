@@ -1,8 +1,10 @@
 import axios from 'axios';
 
+/** Base del API Nest (ej. http://localhost:3006/api). */
 const baseURL = (() => {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
-  return `${apiUrl}/molirie/api`;
+  const raw = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3006').trim().replace(/\/+$/g, '');
+  if (raw.endsWith('/api')) return raw;
+  return `${raw}/api`;
 })();
 
 const axiosClient = axios.create({
@@ -12,7 +14,6 @@ const axiosClient = axios.create({
   },
 });
 
-// Interceptor para agregar token si existe
 axiosClient.interceptors.request.use((config) => {
   if (typeof window !== 'undefined') {
     const token = localStorage.getItem('token');

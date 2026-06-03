@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { DiagnosticoRichTextFields } from '@/components/historia-clinica/DiagnosticoRichTextFields';
 import { ExpedienteAcordeonGrupo } from '@/components/historia-clinica/ExpedienteAcordeonItem';
 import { DiagnosticoCie10Combobox } from '@/components/ui/DiagnosticoCie10Combobox';

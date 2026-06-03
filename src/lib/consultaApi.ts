@@ -9,6 +9,8 @@ import {
   validarEvaluacionSeguimientoParaBd,
   type EvaluacionSeguimientoInput,
 } from '@/lib/consultaBd';
+
+export type { EvaluacionSeguimientoInput, ConsultaPacienteItem } from '@/lib/consultaBd';
 import {
   condicionActivaPacienteDesdeBd,
   registrarCondicionPacienteSiCambio,
@@ -88,7 +90,6 @@ export async function resolverPacienteIdPorDni(
   return null;
 }
 
-export type { ConsultaPacienteItem };
 export { etiquetaConsultaEnLista };
 
 /** Atenciones (consultas) del paciente, más reciente primero. */

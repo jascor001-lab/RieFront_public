@@ -26,8 +26,7 @@ async function postSeccion(
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(
-      formatBackendErrorMessage(body, res.status) ||
-        `Error al guardar (${res.status})`
+      formatBackendErrorMessage(body, `Error al guardar (${res.status})`)
     );
   }
 }

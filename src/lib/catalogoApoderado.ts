@@ -96,7 +96,7 @@ export function mergeCatalogoApoderados(
       nombre: prev.nombre.length >= item.nombre.length ? prev.nombre : item.nombre,
     });
   }
-  return [...map.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+  return Array.from(map.values()).sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 }
 
 export function apoderadosDesdeFilasApi(

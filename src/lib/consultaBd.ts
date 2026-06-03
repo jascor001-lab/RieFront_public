@@ -372,8 +372,6 @@ export function extractConsultasPorPacienteId(
       item.updated_at ?? item.fecha_actualizacion ?? item.created_at ?? item.fecha ?? ''
     ).trim();
     const ms = ts ? new Date(ts.replace(' ', 'T')).getTime() : 0;
-    const motivoRaw = toTextOrNull(item.motivo) ?? '';
-    const motivo = motivoConsultaTextoLimpio(motivoRaw) || motivoRaw.slice(0, 80);
     items.push({
       row: item,
       ms,
@@ -381,7 +379,7 @@ export function extractConsultasPorPacienteId(
   }
 
   items.sort((a, b) => b.ms - a.ms);
-  return items.map(({ row, ms }, i) => {
+  return items.map(({ row, ms }) => {
     const fecha =
       String(row.updated_at ?? row.created_at ?? row.fecha ?? '').trim() ||
       (ms ? new Date(ms).toLocaleString('es-PE', { timeZone: 'America/Lima' }) : '');

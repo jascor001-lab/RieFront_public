@@ -5,6 +5,8 @@ import { useParams } from 'next/navigation';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useCitasStore } from '@/store/useCitasStore';
+import { fetchApi } from '@/lib/clientFetch';
+import { useBackendReachabilityStore } from '@/store/useBackendReachabilityStore';
 import {
   consultarPacientePorDocumento,
   extraerCodigoTipoDocDeRow,
@@ -101,7 +103,12 @@ export default function HistoriaPacientePage() {
 
     const run = async () => {
       try {
-        const pacRes = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
+        if (useBackendReachabilityStore.getState().debeOmitirFetch()) {
+          setLoading(false);
+          return;
+        }
+
+        const pacRes = await fetchApi('/api/paciente', { method: 'GET' });
 
         let pacienteRow: Record<string, unknown> | null = null;
         if (!cancelled && pacRes.ok) {

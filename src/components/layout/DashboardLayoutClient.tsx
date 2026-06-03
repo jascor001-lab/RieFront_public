@@ -1,17 +1,35 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { useEffect } from 'react';
 import { Sidebar } from '@/components/layout/sidebar/Sidebar';
 import { SidebarToggleButton } from '@/components/layout/sidebar/SidebarToggleButton';
 import { TopBar } from '@/components/layout/topbar/TopBar';
 import { PageTransition } from '@/components/layout/PageTransition';
 import { DashboardAuthGuard } from '@/components/layout/DashboardAuthGuard';
 import { BackendStatusBanner } from '@/components/layout/BackendStatusBanner';
+import { hidratarStoresDesdeCache } from '@/lib/offlineDataCache';
 import { useSidebarStore } from '@/store/useSidebarStore';
+import { useHistoriasStore } from '@/store/useHistoriasStore';
+import { useCitasStore } from '@/store/useCitasStore';
+import { useMedicosStore } from '@/store/useMedicosStore';
 
 export function DashboardLayoutClient({ children }: { children: ReactNode }) {
   const open = useSidebarStore((s) => s.open);
   const setOpen = useSidebarStore((s) => s.setOpen);
+
+  useEffect(() => {
+    hidratarStoresDesdeCache({
+      historias: useHistoriasStore.getState().historias,
+      seguimientos: useHistoriasStore.getState().seguimientos,
+      citas: useCitasStore.getState().citas,
+      medicos: useMedicosStore.getState().medicos,
+      setHistorias: useHistoriasStore.getState().setHistorias,
+      setSeguimientos: useHistoriasStore.getState().setSeguimientos,
+      setCitas: useCitasStore.getState().setCitas,
+      setMedicos: useMedicosStore.getState().setMedicos,
+    });
+  }, []);
 
   return (
     <DashboardAuthGuard>

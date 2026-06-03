@@ -16,6 +16,9 @@ import {
   resolverEspecialidadesVisuales,
   type EspecialidadItem,
 } from '@/lib/especialidadApi';
+import { fetchApi } from '@/lib/clientFetch';
+import { guardarCacheMedicos } from '@/lib/offlineDataCache';
+import { useBackendReachabilityStore } from '@/store/useBackendReachabilityStore';
 import { useMedicosStore, type Medico, type MedicoEstado } from '@/store/useMedicosStore';
 
 type NuevoMedicoForm = {
@@ -113,16 +116,22 @@ export default function MedicosPage() {
   const [especialidadesEditIds, setEspecialidadesEditIds] = useState<string[]>([]);
   const [guardandoEdicion, setGuardandoEdicion] = useState(false);
   const cargarMedicos = useCallback(async () => {
+    if (useBackendReachabilityStore.getState().debeOmitirFetch()) {
+      setCargandoMedicos(false);
+      return;
+    }
     setCargandoMedicos(true);
     try {
-      const res = await fetch('/api/medico', { method: 'GET', cache: 'no-store' });
+      const res = await fetchApi('/api/medico', { method: 'GET' });
       if (res.ok) {
         const body = await res.json().catch(() => []);
         const actuales = useMedicosStore.getState().medicos;
-        setMedicos(parseMedicosApi(body, actuales));
+        const parsed = parseMedicosApi(body, actuales);
+        setMedicos(parsed);
+        guardarCacheMedicos(parsed);
       }
     } catch {
-      /* conservar lista local */
+      /* conservar lista local / caché */
     } finally {
       setCargandoMedicos(false);
     }

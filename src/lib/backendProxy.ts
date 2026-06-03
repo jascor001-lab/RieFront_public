@@ -3,7 +3,8 @@ import 'server-only';
 import { NextResponse } from 'next/server';
 import { devErrorSpread } from '@/lib/security';
 
-const DEFAULT_TIMEOUT_MS = 14_000;
+/** Fallo rápido si Nest no está activo (evita bloquear la UI del front). */
+const DEFAULT_TIMEOUT_MS = 5_000;
 
 export function headersFromClientRequest(req?: Request): HeadersInit {
   const out: Record<string, string> = {

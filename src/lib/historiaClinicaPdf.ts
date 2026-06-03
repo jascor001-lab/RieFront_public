@@ -13,7 +13,6 @@ import {
   textoModuloExpediente,
   expedienteDesdeHistoria,
   textoSeccionExpediente,
-  type SeccionExpedienteKey,
 } from '@/lib/expedienteTerapeutico';
 
 export type GenerarPdfOpciones = {
@@ -91,47 +90,6 @@ function writeSectionTitle(doc: jsPDF, title: string, y: number): number {
   doc.line(MARGIN_X, y + 1.5, PAGE_WIDTH_A4 - MARGIN_X, y + 1.5);
   doc.setTextColor(40, 40, 40);
   return y + LINE_HEIGHT + 2;
-}
-
-/** Si el texto fue acumulado por `fusionarTextoCampo` (separador "\n\n---\n"),
- *  toma solo la última versión registrada. */
-function obtenerUltimaVersion(text: string): string {
-  if (!text) return '';
-  const partes = text.split(/\n\n---\n/);
-  return (partes[partes.length - 1] ?? '').trim();
-}
-
-/** Escribe un bloque "Clave: Valor" a partir de un texto multilinea ya saneado. */
-function escribirLineasClaveValor(doc: jsPDF, raw: unknown, y: number): number {
-  const ultima = obtenerUltimaVersion(toStr(raw));
-  if (!ultima) return y;
-  const yaImpresas = new Set<string>();
-  for (const linea of ultima.split('\n')) {
-    const t = linea.trim();
-    if (!t) continue;
-    // Marcadores tipo "[Registro]" usados para etiquetar el bloque: se omiten.
-    if (t.startsWith('[') && t.endsWith(']')) continue;
-    const idx = t.indexOf(':');
-    if (idx === -1) continue;
-    const k = t.slice(0, idx).trim();
-    const v = t.slice(idx + 1).trim();
-    if (!k || !v) continue;
-    const dedupKey = `${k.toLowerCase()}=${v.toLowerCase()}`;
-    if (yaImpresas.has(dedupKey)) continue;
-    yaImpresas.add(dedupKey);
-    y = writeKeyValue(doc, k, v, y);
-  }
-  return y;
-}
-
-function fechaLegible(raw: unknown): string {
-  const s = toStr(raw).trim();
-  if (!s) return '';
-  const m = s.match(/(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
-  if (m) return `${m[1]} ${m[2]}`;
-  const d = new Date(s);
-  if (Number.isNaN(d.getTime())) return s;
-  return d.toLocaleString('es-PE');
 }
 
 function writeBodyMultiline(doc: jsPDF, cuerpo: string, y: number): number {
@@ -287,13 +245,8 @@ export function generarPdfHistoriaClinica(opciones: GenerarPdfOpciones): jsPDF {
   }
 
   for (const mod of MODULOS_EXPEDIENTE) {
-    const cuerpo = textoModuloExpediente(
-      mod.key,
-      exp,
-      historia,
-      mod.key === 'seguimientoEvolutivo' ? evolucionesFiltradas : evoluciones
-    ).trim();
-    if (!cuerpo && mod.key !== 'seguimientoEvolutivo') continue;
+    const cuerpo = textoModuloExpediente(mod.key, exp, historia, evoluciones).trim();
+    if (!cuerpo) continue;
 
     y = writeSectionTitle(doc, `${mod.num}. ${mod.label}`, y);
     doc.setFont('helvetica', 'normal');

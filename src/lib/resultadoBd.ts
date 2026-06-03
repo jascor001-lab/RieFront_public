@@ -375,7 +375,6 @@ export function resultadoItemAFormulario(
   const esUuid = /^[0-9a-f-]{36}$/i.test(serv);
   const indicRaw = item.indicaciones ?? '';
   const parsed = parsearServicioClinicoDesdeIndicaciones(indicRaw);
-  const tipoServ = parsed.tipoServicioClinico ?? '';
   const tipoEspecialidadId =
     parsed.tipoEspecialidadId?.trim() ||
     (esUuid ? serv : '');

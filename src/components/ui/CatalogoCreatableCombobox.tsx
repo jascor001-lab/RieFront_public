@@ -171,6 +171,7 @@ export function CatalogoCreatableCombobox({
                 <button
                   type="button"
                   role="option"
+                  aria-selected={valueId === e.id}
                   className={`w-full text-left px-3 py-2 hover:bg-green-50 ${
                     valueId === e.id ? 'bg-green-50 text-green-800 font-medium' : 'text-gray-700'
                   }`}

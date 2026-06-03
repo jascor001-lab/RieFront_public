@@ -846,6 +846,7 @@ export function medicamentosListaDesdeFormularioLegacy(
   return [
     {
       lineaId: 'legacy-1',
+      ...prescripcionMedicamentoVacia(),
       medicamentoId: form.medicamentoId,
       medicamentoNombre: form.medicamentoNombre,
       medicamentoDosis: form.medicamentoDosis,

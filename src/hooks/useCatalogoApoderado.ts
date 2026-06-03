@@ -10,6 +10,7 @@ import {
 } from '@/lib/catalogoApoderado';
 import { apoderadosDesdeContactoApi } from '@/lib/contactoApi';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
+import { useBackendReachabilityStore } from '@/store/useBackendReachabilityStore';
 
 export function useCatalogoApoderado() {
   const historias = useHistoriasStore((s) => s.historias);
@@ -18,10 +19,17 @@ export function useCatalogoApoderado() {
   const [error, setError] = useState('');
 
   const refrescar = useCallback(async () => {
+    const fuentesBase = apoderadosDesdeHistoriasJson(historias);
+    if (useBackendReachabilityStore.getState().debeOmitirFetch()) {
+      setItems(mergeCatalogoApoderados(fuentesBase));
+      setCargando(false);
+      return;
+    }
+
     setCargando(true);
     setError('');
     try {
-      const fuentes: ApoderadoCatalogoItem[] = [...apoderadosDesdeHistoriasJson(historias)];
+      const fuentes: ApoderadoCatalogoItem[] = [...fuentesBase];
 
       const [contactoRes, pacRes] = await Promise.all([
         fetchApi('/api/contacto', { method: 'GET' }),

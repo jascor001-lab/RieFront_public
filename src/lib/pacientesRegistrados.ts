@@ -1,6 +1,8 @@
 /** Listado unificado de pacientes (misma fuente que la pestaña Pacientes). */
 
+import { fetchApi } from '@/lib/clientFetch';
 import type { HistoriaClinica } from '@/store/useHistoriasStore';
+import { useBackendReachabilityStore } from '@/store/useBackendReachabilityStore';
 import {
   extraerCodigoTipoDocDeRow,
   extraerTipoDocIdDeRow,
@@ -138,8 +140,12 @@ export async function fetchMapasPacientesBackend(): Promise<{
 }> {
   const pacienteByDni: Record<string, FilaPaciente> = {};
 
+  if (useBackendReachabilityStore.getState().debeOmitirFetch()) {
+    return { pacienteByDni };
+  }
+
   try {
-    const pacRes = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
+    const pacRes = await fetchApi('/api/paciente', { method: 'GET' });
     if (pacRes.ok) {
       const body = await pacRes.json().catch(() => []);
       for (const row of filasDesdeRespuestaListado(body)) {

@@ -19,6 +19,8 @@ import {
 } from '@/lib/tipoDocumento';
 import { useHistoriasSync } from '@/hooks/useHistoriasSync';
 import { extractFilasApi } from '@/lib/backendSync';
+import { fetchApi } from '@/lib/clientFetch';
+import { useBackendReachabilityStore } from '@/store/useBackendReachabilityStore';
 import {
   MODULOS_EXPEDIENTE,
   type ModuloExpedienteKey,
@@ -136,14 +138,18 @@ export default function HistoriasClinicasPage() {
 
     (async () => {
       try {
-        const registroRes = await fetch(
+        if (useBackendReachabilityStore.getState().debeOmitirFetch()) {
+          return;
+        }
+
+        const registroRes = await fetchApi(
           `/api/seguimiento/registro-inicial/dni/${encodeURIComponent(dni)}`,
-          { method: 'GET', cache: 'no-store' }
+          { method: 'GET' }
         );
 
         let filaDetalle: Record<string, unknown> | null = null;
         if (!cancelado) {
-          const pacRes = await fetch('/api/paciente', { method: 'GET', cache: 'no-store' });
+          const pacRes = await fetchApi('/api/paciente', { method: 'GET' });
           if (pacRes.ok) {
             const pacBody = await pacRes.json().catch(() => []);
             const pacRows = extractFilasApi(pacBody);

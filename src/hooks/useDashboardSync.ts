@@ -7,12 +7,19 @@ import {
   parseCitasApi,
   parseMedicosApi,
 } from '@/lib/backendSync';
+import {
+  guardarCacheCitas,
+  guardarCacheHistorias,
+  guardarCacheMedicos,
+  hidratarStoresDesdeCache,
+} from '@/lib/offlineDataCache';
 import { fetchApi, mensajeErrorApi } from '@/lib/clientFetch';
+import { useBackendReachabilityStore } from '@/store/useBackendReachabilityStore';
 import { useCitasStore } from '@/store/useCitasStore';
 import { useHistoriasStore } from '@/store/useHistoriasStore';
 import { useMedicosStore } from '@/store/useMedicosStore';
 
-/** Carga datos del backend en el tablero principal. */
+/** Carga datos del backend en el tablero principal (no bloquea la navegación). */
 export function useDashboardSync() {
   const setCitas = useCitasStore((s) => s.setCitas);
   const setHistorias = useHistoriasStore((s) => s.setHistorias);
@@ -22,55 +29,80 @@ export function useDashboardSync() {
   const [cargando, setCargando] = useState(false);
 
   const refrescar = useCallback(async () => {
+    const reach = useBackendReachabilityStore.getState();
+    const state = {
+      historias: useHistoriasStore.getState().historias,
+      seguimientos: useHistoriasStore.getState().seguimientos,
+      citas: useCitasStore.getState().citas,
+      medicos: useMedicosStore.getState().medicos,
+    };
+
+    hidratarStoresDesdeCache({
+      ...state,
+      setHistorias,
+      setSeguimientos,
+      setCitas,
+      setMedicos,
+    });
+
+    if (reach.debeOmitirFetch()) {
+      setErrorSync(reach.mensaje || 'Sin conexión con el servidor.');
+      setCargando(false);
+      return;
+    }
+
     setCargando(true);
     setErrorSync('');
     const errores: string[] = [];
 
-    try {
-      const { historias: historiasMerged, errorSync: errHc } =
-        await cargarHistoriasDesdeBackend(useHistoriasStore.getState().historias);
-      setHistorias(historiasMerged);
-      if (errHc) errores.push(errHc);
+    const tareas = await Promise.allSettled([
+      (async () => {
+        const { historias: historiasMerged, errorSync: errHc } =
+          await cargarHistoriasDesdeBackend(useHistoriasStore.getState().historias);
+        setHistorias(historiasMerged);
+        if (errHc) errores.push(errHc);
+        else guardarCacheHistorias(historiasMerged, useHistoriasStore.getState().seguimientos);
 
-      try {
-        const evoRes = await fetchApi('/api/evolucion-clinica', { method: 'GET' });
-        if (evoRes.ok) {
-          const evoBody = await evoRes.json().catch(() => []);
-          setSeguimientos(buildSeguimientosDesdeEvolucion(evoBody, historiasMerged));
+        try {
+          const evoRes = await fetchApi('/api/evolucion-clinica', { method: 'GET' });
+          if (evoRes.ok) {
+            const evoBody = await evoRes.json().catch(() => []);
+            const seg = buildSeguimientosDesdeEvolucion(evoBody, historiasMerged);
+            setSeguimientos(seg);
+            guardarCacheHistorias(historiasMerged, seg);
+          }
+        } catch {
+          /* opcional */
         }
-      } catch {
-        /* seguimientos opcionales */
-      }
-    } catch {
-      errores.push('No se pudieron cargar historias clínicas.');
-    }
+      })(),
+      (async () => {
+        const citasRes = await fetchApi('/api/cita', { method: 'GET' });
+        if (citasRes.ok) {
+          const citasBody = await citasRes.json().catch(() => []);
+          const parsed = parseCitasApi(citasBody);
+          setCitas(parsed);
+          guardarCacheCitas(parsed);
+        } else {
+          errores.push(await mensajeErrorApi(citasRes, 'No se pudieron cargar las citas.'));
+        }
+      })(),
+      (async () => {
+        const medRes = await fetchApi('/api/medico', { method: 'GET' });
+        if (medRes.ok) {
+          const medBody = await medRes.json().catch(() => []);
+          const parsed = parseMedicosApi(medBody, useMedicosStore.getState().medicos);
+          setMedicos(parsed);
+          guardarCacheMedicos(parsed);
+        } else {
+          errores.push(await mensajeErrorApi(medRes, 'No se pudieron cargar los médicos.'));
+        }
+      })(),
+    ]);
 
-    try {
-      const citasRes = await fetchApi('/api/cita', { method: 'GET' });
-      if (citasRes.ok) {
-        const citasBody = await citasRes.json().catch(() => []);
-        setCitas(parseCitasApi(citasBody));
-      } else {
-        errores.push(
-          await mensajeErrorApi(citasRes, 'No se pudieron cargar las citas.')
-        );
+    for (const t of tareas) {
+      if (t.status === 'rejected') {
+        errores.push('Error al sincronizar datos.');
       }
-    } catch {
-      errores.push('No se pudieron cargar las citas (sin conexión).');
-    }
-
-    try {
-      const medRes = await fetchApi('/api/medico', { method: 'GET' });
-      if (medRes.ok) {
-        const medBody = await medRes.json().catch(() => []);
-        setMedicos(parseMedicosApi(medBody, useMedicosStore.getState().medicos));
-      } else {
-        errores.push(
-          await mensajeErrorApi(medRes, 'No se pudieron cargar los médicos.')
-        );
-      }
-    } catch {
-      errores.push('No se pudieron cargar los médicos (sin conexión).');
     }
 
     if (errores.length > 0) {

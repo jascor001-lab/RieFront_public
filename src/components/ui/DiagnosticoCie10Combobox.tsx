@@ -205,6 +205,7 @@ export function DiagnosticoCie10Combobox({
           <button
             type="button"
             role="option"
+            aria-selected={item.codigo === valueCodigo}
             className="w-full text-left px-3 py-2 hover:bg-green-50 focus:bg-green-50 focus:outline-none"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => pick(item)}

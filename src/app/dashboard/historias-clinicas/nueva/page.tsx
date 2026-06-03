@@ -353,6 +353,7 @@ export default function NuevaHistoriaPage() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- carga única desde ?dni= en URL
   }, [tiposDocumento, historias]);
 
   useEffect(() => {

@@ -20,6 +20,7 @@ import {
   sincronizarTiposDocumentoEnHistorias,
 } from '@/lib/tipoDocumento';
 import { fetchApi } from '@/lib/clientFetch';
+import { useBackendReachabilityStore } from '@/store/useBackendReachabilityStore';
 
 type Paciente = {
   id: number;
@@ -182,6 +183,8 @@ export default function PacientesPage() {
   }, [usuarioActual?.area]);
 
   const cargarBackend = useCallback(async () => {
+    if (useBackendReachabilityStore.getState().debeOmitirFetch()) return;
+
     try {
       const pacRes = await fetchApi('/api/paciente', { method: 'GET' });
 

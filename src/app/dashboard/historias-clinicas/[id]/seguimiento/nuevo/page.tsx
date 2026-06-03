@@ -122,7 +122,7 @@ export default function NuevoSeguimientoPage({ params }: { params: { id: string 
         setPanelDirection('forward');
       }
     })();
-  }, [historia?.dni]);
+  }, [historia?.dni, historia?.tipoDocumento]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

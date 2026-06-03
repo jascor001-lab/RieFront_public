@@ -156,6 +156,7 @@ export function EspecialidadesMultiSelect({
                 <button
                   type="button"
                   role="option"
+                  aria-selected={false}
                   className="w-full text-left px-3 py-2 hover:bg-green-50 text-gray-700"
                   onMouseDown={(ev) => {
                     ev.preventDefault();

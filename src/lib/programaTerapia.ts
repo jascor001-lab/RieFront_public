@@ -1,6 +1,5 @@
 import {
   normalizarEstadoProgramaTerapia,
-  programaTerapiaEstaActivo,
   type EstadoProgramaTerapia,
 } from '@/lib/catalogoProgramaTerapia';
 import {
@@ -338,13 +337,13 @@ export function guardarPasoPrograma(
       const etapasActualizadas = espCambio
         ? { especialidad: true, terapia: false, horario: false }
         : { ...existente.etapas, especialidad: true };
-      let next = programas.map((p) =>
+      let next: ProgramaTerapia[] = programas.map((p) =>
         p.id === editandoId
           ? {
               ...p,
               nombre: nombreProgramaDesdePlan(planActualizado) || planEsp.especialidadNombre || p.nombre,
               actualizadoEn: ahora,
-              estadoPrograma: planActualizado.estadoPrograma,
+              estadoPrograma: normalizarEstadoProgramaTerapia(planActualizado.estadoPrograma),
               plan: planActualizado,
               etapas: etapasActualizadas,
             }
@@ -371,7 +370,7 @@ export function guardarPasoPrograma(
       id: `prog-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       nombre: planEsp.especialidadNombre || nombreProgramaDesdePlan(planEsp),
       actualizadoEn: ahora,
-      estadoPrograma: planEsp.estadoPrograma,
+      estadoPrograma: normalizarEstadoProgramaTerapia(planEsp.estadoPrograma),
       plan: planEsp,
       etapas: { especialidad: true, terapia: false, horario: false },
     };
@@ -415,9 +414,9 @@ export function guardarPasoPrograma(
       estadoPrograma,
       estadoTerapia,
     });
-    const estadoProgEfectivo =
+    const estadoProgEfectivo: EstadoProgramaTerapia =
       estadoPrograma === 'inactivo' || estadoTerapia === 'inactivo' ? 'inactivo' : 'activo';
-    const next = programas.map((p) =>
+    const next: ProgramaTerapia[] = programas.map((p) =>
       p.id === editandoId
         ? {
             ...p,
@@ -439,7 +438,7 @@ export function guardarPasoPrograma(
   }
   const estadoEsp = normalizarEstadoProgramaTerapia(existente.plan.estadoPrograma);
   const estadoTer = estadoTerapiaDelPlan(existente.plan);
-  const estadoProgEfectivo =
+  const estadoProgEfectivo: EstadoProgramaTerapia =
     estadoEsp === 'inactivo' || estadoTer === 'inactivo' ? 'inactivo' : 'activo';
   const planCompleto = planConHorarioNormalizado({
     ...existente.plan,
@@ -460,7 +459,7 @@ export function guardarPasoPrograma(
     estadoPrograma: estadoProgEfectivo,
     estadoTerapia: estadoTer,
   });
-  const next = programas.map((p) =>
+  const next: ProgramaTerapia[] = programas.map((p) =>
     p.id === editandoId
       ? {
           ...p,

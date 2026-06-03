@@ -79,7 +79,7 @@ export function sanitizeRichTextHtml(html: string): string {
 
   const doc = new DOMParser().parseFromString(raw, 'text/html');
   sanitizeNode(doc.body);
-  let out = doc.body.innerHTML.trim();
+  const out = doc.body.innerHTML.trim();
   if (out === '<br>' || out === '<div><br></div>') return '';
   return out;
 }

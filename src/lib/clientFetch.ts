@@ -2,10 +2,39 @@
  * fetch hacia rutas `/api/*` del front, reenviando token JWT si existe.
  */
 
+import { useBackendReachabilityStore } from '@/store/useBackendReachabilityStore';
+
+/** Tiempo máximo de espera por petición en el navegador (backend apagado). */
+export const CLIENT_FETCH_TIMEOUT_MS = 5_000;
+
+const MENSAJE_OFFLINE =
+  'Sin conexión con el servidor. Puede seguir navegando; los datos mostrados pueden ser de la última sesión.';
+
+function respuestaOfflineRapida(): Response {
+  return new Response(
+    JSON.stringify({ message: MENSAJE_OFFLINE, offline: true }),
+    {
+      status: 503,
+      headers: { 'Content-Type': 'application/json' },
+    }
+  );
+}
+
+export type FetchApiOptions = {
+  /** Para comprobar conexión aunque el sistema esté en cooldown offline. */
+  bypassOffline?: boolean;
+};
+
 export async function fetchApi(
   path: string,
-  init: RequestInit = {}
+  init: RequestInit = {},
+  options?: FetchApiOptions
 ): Promise<Response> {
+  const reach = useBackendReachabilityStore.getState();
+  if (!options?.bypassOffline && reach.debeOmitirFetch()) {
+    return respuestaOfflineRapida();
+  }
+
   const headers = new Headers(init.headers);
   if (!headers.has('Accept')) {
     headers.set('Accept', 'application/json');
@@ -16,11 +45,37 @@ export async function fetchApi(
       headers.set('Authorization', `Bearer ${token}`);
     }
   }
-  return fetch(path, {
-    ...init,
-    headers,
-    cache: init.cache ?? 'no-store',
-  });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CLIENT_FETCH_TIMEOUT_MS);
+  const extSignal = init.signal;
+  if (extSignal) {
+    if (extSignal.aborted) controller.abort();
+    else extSignal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
+
+  try {
+    const res = await fetch(path, {
+      ...init,
+      headers,
+      cache: init.cache ?? 'no-store',
+      signal: controller.signal,
+    });
+
+    if (res.ok) {
+      reach.marcarOnline();
+    } else if (res.status === 502 || res.status === 503) {
+      const msg = await mensajeErrorApi(res.clone(), MENSAJE_OFFLINE);
+      reach.marcarOffline(msg);
+    }
+
+    return res;
+  } catch {
+    reach.marcarOffline(MENSAJE_OFFLINE);
+    return respuestaOfflineRapida();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function mensajeErrorApi(res: Response, fallback: string): Promise<string> {
@@ -36,8 +91,8 @@ export async function mensajeErrorApi(res: Response, fallback: string): Promise<
   } catch {
     /* cuerpo no JSON */
   }
-  if (res.status === 502) {
-    return 'No hay conexión con el servidor. Verifique que el backend Nest esté en marcha y BACKEND_ORIGIN en .env.local.';
+  if (res.status === 502 || res.status === 503) {
+    return MENSAJE_OFFLINE;
   }
   return fallback;
 }

@@ -20,7 +20,7 @@ export function PageTransition({ children }: { children: ReactNode }) {
     if (lastPath.current === pathname) return;
     lastPath.current = pathname;
     setLoading(true);
-    const t = window.setTimeout(() => setLoading(false), 520);
+    const t = window.setTimeout(() => setLoading(false), 280);
     return () => window.clearTimeout(t);
   }, [pathname]);
 
